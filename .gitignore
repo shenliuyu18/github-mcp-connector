@@ -1,0 +1,9 @@
+node_modules/
+auth.json
+auth.salt
+config.json
+askpass.cmd
+askpass.sh
+*.log
+.DS_Store
+Thumbs.db
