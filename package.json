@@ -1,6 +1,6 @@
 {
   "name": "codearts-github-connector",
-  "version": "1.8.0",
+  "version": "1.10.0",
   "private": true,
   "license": "MIT",
   "description": "Universal GitHub MCP connector: stdio + HTTP/SSE, device-flow/PAT login, auto refresh, toolsets, read-only, structured output, resources/prompts, lockdown, full GitHub REST + GraphQL coverage.",

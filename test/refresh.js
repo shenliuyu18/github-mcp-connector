@@ -12,6 +12,9 @@ const path = require('node:path');
 const assert = require('node:assert');
 
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-refresh-test-'));
+delete process.env.GITHUB_TOKEN;
+delete process.env.GH_TOKEN;
+delete process.env.GITHUB_PERSONAL_ACCESS_TOKEN;
 
 const REFRESHED_TOKEN = 'gho_refreshed_token_abc';
 const PAT_TOKEN = 'ghp_pat_token_xyz';
@@ -33,6 +36,7 @@ const server = http.createServer(async (req, res) => {
     assert.strictEqual(body.grant_type, 'refresh_token', '刷新应使用 refresh_token grant');
     assert.strictEqual(body.refresh_token, 'mock-refresh', '应提交正确的 refresh_token');
     assert.strictEqual(body.client_id, 'mock-client-id', '应提交 client_id');
+    assert.strictEqual(body.client_secret, 'mock-secret', '应提交 client_secret');
     return sendJson(res, 200, {
       access_token: REFRESHED_TOKEN,
       token_type: 'bearer',
@@ -79,6 +83,7 @@ async function main() {
   process.env.GITHUB_OAUTH_BASE = base;
   process.env.GITHUB_GRAPHQL_URL = `${base}/graphql`;
   process.env.GITHUB_CLIENT_ID = 'mock-client-id';
+  process.env.GITHUB_CLIENT_SECRET = 'mock-secret';
 
   const auth = require('../lib/auth');
 
@@ -145,6 +150,19 @@ async function main() {
     assert.ok(patError, '应抛出错误');
     assert.ok(String(patError.message).includes('PAT 校验失败'));
   });
+
+  // ---- 5. 环境变量 Token（无需本地登录文件） ----
+  auth.clearAuth();
+  process.env.GITHUB_TOKEN = PAT_TOKEN;
+  const envRecord = auth.loadAuth();
+  const envStatus = await auth.statusInfo();
+  check('GITHUB_TOKEN 环境变量可直接登录', () => {
+    assert.strictEqual(envRecord.authMethod, 'env');
+    assert.strictEqual(envStatus.logged_in, true);
+    assert.strictEqual(envStatus.auth_method, 'env');
+    assert.strictEqual(envStatus.token_valid, true);
+  });
+  delete process.env.GITHUB_TOKEN;
 
   server.close();
   fs.rmSync(DATA_DIR, { recursive: true, force: true });

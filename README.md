@@ -43,6 +43,20 @@
 
 看到 `logged_in: true` 即成功。此后所有工具自动携带令牌，无需再次登录。也可把 Client ID 写入 `config.json` 或环境变量 `GITHUB_CLIENT_ID`，之后 `gh_login` 无需再传参。
 
+## 三种登录方式（按稳定性排序）
+
+1. **环境变量 Token（最稳，推荐用于 CI / 多 harness）**
+   在 MCP 配置的 `env` 里设置 `GITHUB_TOKEN`（或 `GH_TOKEN` / `GITHUB_PERSONAL_ACCESS_TOKEN`），启动即生效，不需要 `gh_login`，也不会因为本地登录文件失效而掉线。
+2. **OAuth 授权码（`gh_login_oauth`，Qoder 式体验）**
+   浏览器点一下授权，本地 `127.0.0.1:8787` 回调接收；自动保存并静默刷新。
+   需要先把 OAuth App 的 `client_secret` 写入 `config.json` 或环境变量 `GITHUB_CLIENT_SECRET`。
+3. **PAT（`gh_login_pat`）**
+   粘贴 classic 或 fine-grained PAT，加密保存到本机。classic 可选永不过期，fine-grained 最长 1 年。
+4. **设备流（`gh_login`）**
+   免创建 PAT，但 access token 约 8 小时过期；只有拿到 `refresh_token` 且刷新请求成功时才会自动续期（GitHub App 刷新还需要 `GITHUB_CLIENT_SECRET`）。若没有 secret，建议改用前三种方式。
+
+> 环境变量 Token 优先级最高，会覆盖 `auth.json`。请使用最小权限的 fine-grained PAT，并避免把 Token 提交到仓库。
+
 ## 用 PAT 登录（推荐，不再频繁重登）
 
 设备流签发的 token 若属于「会过期」的类型（GitHub App 或组织强制 token 过期），默认约 8 小时失效。若连接器拿不到 `refresh_token` 就无法自动续期，只能反复登录。最稳的做法是直接用 PAT：
@@ -91,6 +105,8 @@ PAT 建议有效期设为最长（fine-grained 最长 1 年；classic 可选 No 
 | `GITHUB_MCP_HTTP_TOKEN` | 可选 Bearer Token，设置后所有 HTTP 请求需带 `Authorization: Bearer <token>` | `secret` |
 | `GITHUB_MCP_SERVER_NAME` / `GITHUB_MCP_SERVER_TITLE` | 自定义 `serverInfo.name` / `title` | `my-github` |
 | `GITHUB_STRUCTURED_CONTENT` | `0` 时只返回文本、不返回 `structuredContent`（兼容严格客户端） | `0` |
+| `GITHUB_TOKEN` / `GH_TOKEN` / `GITHUB_PERSONAL_ACCESS_TOKEN` | 直接用环境变量 Token 登录，无需本地登录文件，优先级最高 | `ghp_...` |
+| `GITHUB_CLIENT_SECRET` | 刷新设备流 token 时使用的 OAuth App Secret（GitHub App 必填） | `...` |
 
 可用工具集：`context`、`core`、`search`、`repos`、`issues`、`pull_requests`、`actions`、`releases`、`tags`、`labels`、`git`、`gists`、`orgs`、`users`、`notifications`、`projects`、`discussions`、`dependabot`、`code_security`、`secret_protection`。
 
