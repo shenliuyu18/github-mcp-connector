@@ -532,8 +532,9 @@ async function main() {
   fs.writeFileSync(path.join(pushDir, 'sub', 'c.txt'), 'deep\n');
   fs.writeFileSync(path.join(pushDir, '.git', 'config'), 'x');
   fs.writeFileSync(path.join(pushDir, 'img.bin'), Buffer.from([0, 1, 2, 3]));
+  fs.writeFileSync(path.join(pushDir, 'skip.txt'), 'should be excluded\n');
 
-  const dry = await client.callTool('gh_push_dir', { owner: 'octocat', repo: 'Hello-World', dir: pushDir, branch: 'main', message: 'dry', dry_run: true });
+  const dry = await client.callTool('gh_push_dir', { owner: 'octocat', repo: 'Hello-World', dir: pushDir, branch: 'main', message: 'dry', dry_run: true, exclude: 'skip.txt' });
   check('gh_push_dir dry_run 预览文件清单', () => {
     assert.strictEqual(dry.data.dry_run, true);
     assert.strictEqual(dry.data.files, 3);
@@ -541,12 +542,13 @@ async function main() {
     assert.ok(dry.data.paths.includes('sub/c.txt'));
   });
 
-  const dirPush = await client.callTool('gh_push_dir', { owner: 'octocat', repo: 'Hello-World', dir: pushDir, branch: 'main', message: '整库推送' });
+  const dirPush = await client.callTool('gh_push_dir', { owner: 'octocat', repo: 'Hello-World', dir: pushDir, branch: 'main', message: '整库推送', exclude: 'skip.txt' });
   check('gh_push_dir 递归读取并整库推送（跳过 .git 与二进制）', () => {
     assert.strictEqual(dirPush.isError, false);
     assert.strictEqual(dirPush.data.files, 3);
     assert.ok(dirPush.data.skipped.some((s) => s.path.startsWith('.git')));
     assert.ok(dirPush.data.skipped.some((s) => s.path === 'img.bin'));
+    assert.ok(dirPush.data.skipped.some((s) => s.path === 'skip.txt'), '排除文件应被跳过');
     const paths = lastTreeBody.tree.map((e) => e.path).sort();
     assert.deepStrictEqual(paths, ['a.txt', 'b.js', 'sub/c.txt']);
   });
