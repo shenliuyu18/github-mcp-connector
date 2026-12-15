@@ -107,6 +107,10 @@ PAT 建议有效期设为最长（fine-grained 最长 1 年；classic 可选 No 
 | `GITHUB_STRUCTURED_CONTENT` | `0` 时只返回文本、不返回 `structuredContent`（兼容严格客户端） | `0` |
 | `GITHUB_TOKEN` / `GH_TOKEN` / `GITHUB_PERSONAL_ACCESS_TOKEN` | 直接用环境变量 Token 登录，无需本地登录文件，优先级最高 | `ghp_...` |
 | `GITHUB_CLIENT_SECRET` | 刷新设备流 token 时使用的 OAuth App Secret（GitHub App 必填） | `...` |
+| `GITHUB_DOWNLOAD_MIRROR` | 大文件下载镜像前缀（如 `https://gh-proxy.com/` 或 `https://ghfast.top/`）。对 Release 资产优先走镜像加速；直连慢/被墙时强烈建议 | `https://gh-proxy.com/` |
+| `GITHUB_DOWNLOAD_PROXY` | 下载用 HTTP(S) 代理（如 `http://127.0.0.1:7890`）；不设则回退到标准 `HTTPS_PROXY`/`HTTP_PROXY` | `http://127.0.0.1:7890` |
+| `GITHUB_DOWNLOAD_CHUNK_BYTES` | 下载分块大小（字节），默认 1MB；遇网关对单块敏感会自动缩小 | `1048576` |
+| `GITHUB_DOWNLOAD_IDLE_TIMEOUT_MS` | 下载"空闲"超时（长时间无数据才中断，非总时长），默认 60000 | `60000` |
 
 可用工具集：`context`、`core`、`search`、`repos`、`issues`、`pull_requests`、`actions`、`releases`、`tags`、`labels`、`git`、`gists`、`orgs`、`users`、`notifications`、`projects`、`discussions`、`dependabot`、`code_security`、`secret_protection`。
 

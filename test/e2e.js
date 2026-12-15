@@ -265,6 +265,14 @@ const server = http.createServer(async (req, res) => {
     return res.end(Buffer.from([1, 2, 3, 4]));
   }
   if (url.pathname === '/repos/octocat/Hello-World/actions/artifacts/2/zip' && req.method === 'GET') {
+    // 模拟真实行为：GitHub 制品端点必须是 JSON Accept（octet-stream 会被 415），返回 302 指向 Azure 直链
+    assert.ok(!/octet-stream/.test(req.headers.accept || ''), '制品端点不能使用 octet-stream Accept（GitHub 会 415）');
+    res.writeHead(302, { Location: `http://${req.headers.host}/blob/artifact-2?sig=abc` });
+    return res.end();
+  }
+  if (url.pathname === '/blob/artifact-2' && req.method === 'GET') {
+    // 模拟 Azure Blob 预签名直链：只靠 URL 上的 SAS，不能再携带 Authorization（带了会 401）
+    assert.ok(!req.headers.authorization, '拉取 Azure 直链时不得携带 Authorization');
     res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
     return res.end(Buffer.from([5, 6, 7]));
   }
