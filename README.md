@@ -110,8 +110,8 @@ PAT 建议有效期设为最长（fine-grained 最长 1 年；classic 可选 No 
 | `GITHUB_DOWNLOAD_MIRROR` | 大文件下载镜像前缀（如 `https://gh-proxy.com/` 或 `https://ghfast.top/`）。对 Release 资产优先走镜像加速；直连慢/被墙时强烈建议 | `https://gh-proxy.com/` |
 | `GITHUB_RESOLVE` | 绕过 hosts 劫持/本地反代的 DNS 覆盖：`1`/`auto` 时对 GitHub 域名用真实 DNS 解析（无视 hosts）；也可写显式映射 `api.github.com=20.205.243.168,github.com=...`；不设=关闭 | `1` |
 | `GITHUB_DOWNLOAD_PROXY` | 下载用 HTTP(S) 代理（如 `http://127.0.0.1:7890`）；不设则回退到标准 `HTTPS_PROXY`/`HTTP_PROXY` | `http://127.0.0.1:7890` |
-| `GITHUB_DOWNLOAD_CHUNK_BYTES` | 下载分块大小（字节），默认 1MB；遇网关对单块敏感会自动缩小 | `1048576` |
-| `GITHUB_DOWNLOAD_IDLE_TIMEOUT_MS` | 下载"空闲"超时（长时间无数据才中断，非总时长），默认 60000 | `60000` |
+| `GITHUB_DOWNLOAD_CHUNK_BYTES` | 下载分块大小（字节），默认 512KB；遇网关对单块敏感会自动缩小到 64KB | `524288` |
+| `GITHUB_DOWNLOAD_IDLE_TIMEOUT_MS` | 下载"空闲"超时（长时间无数据才中断，非总时长），默认 120000 | `120000` |
 
 可用工具集：`context`、`core`、`search`、`repos`、`issues`、`pull_requests`、`actions`、`releases`、`tags`、`labels`、`git`、`gists`、`orgs`、`users`、`notifications`、`projects`、`discussions`、`dependabot`、`code_security`、`secret_protection`。
 
