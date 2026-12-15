@@ -13,6 +13,9 @@
 const http = require('node:http');
 const crypto = require('node:crypto');
 
+// 若设置 GITHUB_RESOLVE，则在任何网络请求前安装 DNS 覆盖（绕过 hosts 劫持 / 本地反代）
+require('./lib/resolve').install();
+
 const { loadConfig, normalizeHost } = require('./lib/config');
 const { restRequest, graphqlRequest } = require('./lib/api');
 const { loadAuth, getValidAuth, refreshAccessToken } = require('./lib/auth');
