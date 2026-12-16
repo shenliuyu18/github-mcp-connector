@@ -113,14 +113,14 @@ async function main() {
   };
   try {
     const res = await worker.fetch(
-      new Request(`https://proxy.example.dev/callback?code=mock-code&state=abc123.${PORT}`),
+      new Request(`https://proxy.example.dev/callback?code=mock-code&state=${'a'.repeat(32)}.${PORT}`),
       env
     );
     assert.strictEqual(res.status, 200);
     const html = await res.text();
     assert.ok(html.includes(`action="http://127.0.0.1:${PORT}/callback"`), '应表单 POST 交回本机端口');
     assert.ok(html.includes('name="access_token" value="worker-token"'), 'token 应在表单字段中');
-    assert.ok(html.includes(`name="state" value="abc123.${PORT}"`), 'state 应原样交回');
+    assert.ok(html.includes(`name="state" value="${'a'.repeat(32)}.${PORT}"`), 'state 应原样交回');
     assert.ok(!res.headers.get('location'), '不应重定向（token 不能进 URL）');
     assert.strictEqual(upstreamCalls.length, 1);
     assert.strictEqual(upstreamCalls[0].body.code, 'mock-code');
@@ -133,7 +133,7 @@ async function main() {
     assert.strictEqual(noCode.status, 400);
     global.fetch = async () => ({ json: async () => ({ error: 'bad_verification_code', error_description: 'leak-me-not' }) });
     const upstreamFail = await worker.fetch(
-      new Request('https://proxy.example.dev/callback?code=bad&state=abc.8787'),
+      new Request(`https://proxy.example.dev/callback?code=bad&state=${'b'.repeat(32)}.8787`),
       env
     );
     assert.strictEqual(upstreamFail.status, 502);

@@ -71,3 +71,15 @@ Worker 持有 OAuth App 的 `client_secret`，替用户完成「授权码换 tok
 - 错误页面不回显任何细节。
 - 用户本质上是在信任这份开源代码与部署者；介意的用户可在连接器里
   自备 client_id/secret 走直连流程，或改用 PAT / 设备流，完全不经过本 Worker。
+
+## 滥用防护
+
+- 代码内用 Cache API 做 per-IP 简单限流：`/refresh` 每分钟 10 次、
+  `/callback` 每分钟 20 次，超限返回 429。注意 Workers Cache 按数据中心
+  独立计数、非强一致，这是零成本缓解；生产环境建议再在 Cloudflare 后台
+  对自定义域名配置 Rate Limiting 规则做硬限制。
+- `wrangler.toml` 已设 `workers_dev = false`：生产入口只有自定义域名，
+  关闭 workers.dev 第二入口，避免绕过域名上的 WAF/限流。部署前请确认
+  自定义域名路由已绑定，否则 Worker 将无入口。
+- `state` 必须为连接器生成格式（32 位十六进制 + 本地端口），否则 400；
+  回调页 CSP 的 `form-action` 精确限定到该本地端口。

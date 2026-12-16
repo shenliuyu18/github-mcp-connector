@@ -84,6 +84,10 @@ function createContext() {
       return ctx.applyLockdown(res, opts);
     },
     async graphql(opts) {
+      // M5：Lockdown 下 GraphQL 响应无法按仓库/作者可靠过滤，直接禁用（REST 仍可用）
+      if (lockdown.isEnabled()) {
+        throw new UserError('Lockdown 模式下 gh_graphql 已禁用（响应无法按作者权限可靠过滤）。请改用 REST 工具，或关闭 GITHUB_LOCKDOWN。');
+      }
       ctx.requireAuth();
       await ctx.ensureFresh();
       const request = (token) => graphqlRequest({ token, ...opts });
@@ -214,7 +218,13 @@ async function dispatch(msg) {
           const value = await tool.handler(args, ctx);
           const result = { content: [{ type: 'text', text: toText(value) }], isError: false };
           if (STRUCTURED_CONTENT && value && typeof value === 'object') {
-            result.structuredContent = Array.isArray(value) ? { items: value } : value;
+            const structured = Array.isArray(value) ? { items: value } : value;
+            // L1：structuredContent 与文本通道同等截断，避免双份超大占用
+            let serialized = '';
+            try { serialized = JSON.stringify(structured); } catch { serialized = ''; }
+            result.structuredContent = serialized.length > 60000
+              ? { truncated: true, note: `structuredContent 超过 60000 字符已截断（完整 ${serialized.length} 字符），请缩小查询范围。`, preview: serialized.slice(0, 60000) }
+              : structured;
           }
           return rpcOk(id, result);
         } catch (error) {
@@ -267,7 +277,18 @@ async function dispatch(msg) {
 
 async function dispatchMessage(msg) {
   if (Array.isArray(msg)) {
-    const responses = await Promise.all(msg.map((item) => dispatch(item)));
+    // L2：批量上限 + 并发上限，防资源耗尽
+    if (msg.length > 50) return [rpcError(null, -32600, '批量请求超过上限 50')];
+    const responses = [];
+    let index = 0;
+    const workers = Array.from({ length: Math.min(8, msg.length) }, async () => {
+      while (index < msg.length) {
+        const current = index;
+        index += 1;
+        responses[current] = await dispatch(msg[current]);
+      }
+    });
+    await Promise.all(workers);
     return responses.filter(Boolean);
   }
   const response = await dispatch(msg);
@@ -295,7 +316,14 @@ async function handleStdioLine(line) {
 }
 
 let buffer = Buffer.alloc(0);
+const MAX_STDIO_BUFFER = 16 * 1024 * 1024;
 function processBuffer() {
+  if (buffer.length > MAX_STDIO_BUFFER) {
+    log('stdio 缓冲超过上限，清空并报错');
+    buffer = Buffer.alloc(0);
+    send(rpcError(null, -32700, '消息过大'));
+    return;
+  }
   for (;;) {
     if (buffer.length === 0) return;
     const asText = buffer.slice(0, Math.min(buffer.length, 20)).toString('ascii');
@@ -309,6 +337,11 @@ function processBuffer() {
         continue;
       }
       const length = Number(match[1]);
+      if (!Number.isFinite(length) || length > MAX_STDIO_BUFFER) {
+        buffer = Buffer.alloc(0);
+        send(rpcError(null, -32700, '消息过大'));
+        return;
+      }
       const bodyStart = headerEnd + 4;
       if (buffer.length < bodyStart + length) return;
       const body = buffer.slice(bodyStart, bodyStart + length).toString('utf8');
@@ -373,27 +406,77 @@ function parseJson(raw) {
   }
 }
 
+function isLoopbackName(name) {
+  const h = String(name || '').toLowerCase().replace(/^\[|\]$/g, '');
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1';
+}
+
 function startHttp() {
   const host = process.env.GITHUB_MCP_HTTP_HOST || '127.0.0.1';
   const rawPort = process.env.GITHUB_MCP_HTTP_PORT;
   const port = rawPort !== undefined && rawPort !== '' ? Number(rawPort) : 8788;
-  const token = process.env.GITHUB_MCP_HTTP_TOKEN || '';
+  // H1：HTTP 模式强制 token——未配置时自动生成随机 token 并打印到 stderr，
+  // 避免任意网站驱动本地连接器。生产部署请显式设置 GITHUB_MCP_HTTP_TOKEN。
+  let token = process.env.GITHUB_MCP_HTTP_TOKEN || '';
+  if (!token) {
+    token = crypto.randomBytes(24).toString('base64url');
+    log(`未设置 GITHUB_MCP_HTTP_TOKEN，已自动生成本次 HTTP 访问令牌：${token}`);
+    log('客户端请求需带 Authorization: Bearer <上述令牌>；固定令牌请设置环境变量 GITHUB_MCP_HTTP_TOKEN。');
+  }
   const sessions = new Map();
+  const SESSION_TTL_MS = 30 * 60 * 1000;
+  const purgeSessions = () => {
+    const now = Date.now();
+    for (const [id, session] of sessions) {
+      if (session.created && now - session.created > SESSION_TTL_MS) sessions.delete(id);
+    }
+    while (sessions.size > 100) sessions.delete(sessions.keys().next().value);
+  };
+  const bindLoopback = isLoopbackName(host) || host === '::1';
 
   const server = http.createServer(async (req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Mcp-Session-Id, Accept, Last-Event-ID');
-    res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    // H1：Host/Origin 白名单（回环绑定时防 DNS rebinding 与跨站驱动）+ CORS 仅回环来源
+    const hostHeader = String(req.headers.host || '');
+    const hostName = hostHeader.replace(/:\d+$/, '');
+    const origin = req.headers.origin;
+    let originOk = true;
+    let originHost = null;
+    if (origin) {
+      try {
+        originHost = new URL(origin).hostname;
+        originOk = isLoopbackName(originHost);
+      } catch {
+        originOk = false;
+      }
+    }
+    if (bindLoopback && !isLoopbackName(hostName)) {
+      res.writeHead(403);
+      res.end('Forbidden Host');
+      return;
+    }
+    if (origin && !originOk) {
+      res.writeHead(403);
+      res.end('Forbidden Origin');
+      return;
+    }
+    if (origin && originOk) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Mcp-Session-Id, Accept, Last-Event-ID');
+      res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    }
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
       res.end();
       return;
     }
-    if (token) {
-      const authz = req.headers.authorization || '';
-      if (authz !== `Bearer ${token}`) {
+    {
+      const authz = Buffer.from(String(req.headers.authorization || ''));
+      const expected = Buffer.from(`Bearer ${token}`);
+      const ok = authz.length === expected.length && crypto.timingSafeEqual(authz, expected);
+      if (!ok) {
         res.writeHead(401, { 'WWW-Authenticate': 'Bearer' });
         res.end('Unauthorized');
         return;
@@ -430,7 +513,8 @@ function startHttp() {
           /* ignore */
         }
       }, 25000);
-      sessions.set(sessionId, { res, timer });
+      purgeSessions();
+      sessions.set(sessionId, { res, timer, created: Date.now() });
       req.on('close', () => {
         clearInterval(timer);
         sessions.delete(sessionId);
@@ -487,7 +571,7 @@ function startHttp() {
         const isInitialize = parsed.value && parsed.value.method === 'initialize';
         const sessionId = req.headers['mcp-session-id'] || (isInitialize ? crypto.randomUUID() : null);
         const headers = sessionId ? { 'Mcp-Session-Id': sessionId } : {};
-        if (sessionId && isInitialize) sessions.set(sessionId, { created: Date.now() });
+        if (sessionId && isInitialize) { purgeSessions(); sessions.set(sessionId, { created: Date.now() }); }
 
         const responses = await dispatchMessage(parsed.value);
         if (!responses.length) {

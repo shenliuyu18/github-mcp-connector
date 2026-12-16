@@ -403,6 +403,7 @@ async function main() {
       GITHUB_API_BASE: base,
       GITHUB_OAUTH_BASE: base,
       GITHUB_GRAPHQL_URL: `${base}/graphql`,
+      GITHUB_DOWNLOAD_ALLOW_PRIVATE: '1', // mock 直链在 127.0.0.1，生产默认拦截私网
     },
     stdio: ['pipe', 'pipe', 'inherit'],
   });

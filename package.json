@@ -12,6 +12,6 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node test/e2e.js && node test/refresh.js && node test/lockdown.js && node test/modes.js && node test/git-push.js && node test/http.js && node test/scenario-dev.js && node test/oauth-proxy.js"
+    "test": "node test/e2e.js && node test/refresh.js && node test/lockdown.js && node test/modes.js && node test/git-push.js && node test/http.js && node test/scenario-dev.js && node test/oauth-proxy.js && node test/security.js"
   }
 }

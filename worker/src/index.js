@@ -48,6 +48,39 @@ function localPortFromState(state) {
   return port >= 1024 && port <= 65535 ? port : DEFAULT_LOCAL_PORT;
 }
 
+/** state 必须为连接器生成的格式：32 位十六进制随机串 + "." + 本地端口。 */
+function isValidState(state) {
+  const m = /^[0-9a-f]{32}\.(\d{4,5})$/.exec(String(state || ''));
+  if (!m) return false;
+  const port = Number(m[1]);
+  return port >= 1024 && port <= 65535;
+}
+
+/**
+ * A1：per-IP 简单限流（Cache API 计数）。
+ * 局限：Workers Cache 按数据中心独立计数、非强一致，攻击者分散到多个
+ * 数据中心时实际限额更高；这是零成本的滥用缓解，生产环境建议再在
+ * Cloudflare 后台对自定义域名配置 Rate Limiting 规则做硬限制。
+ */
+async function rateLimited(request, bucket, limit) {
+  try {
+    if (typeof caches === 'undefined' || !caches.default) return false;
+    const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+    const windowId = Math.floor(Date.now() / 60000);
+    const key = new Request(`https://ratelimit.invalid/${bucket}/${encodeURIComponent(ip)}/${windowId}`);
+    const cache = caches.default;
+    const hit = await cache.match(key);
+    const count = hit ? Number(await hit.text()) || 0 : 0;
+    if (count >= limit) return true;
+    await cache.put(key, new Response(String(count + 1), {
+      headers: { 'Cache-Control': 'max-age=120' },
+    }));
+    return false;
+  } catch {
+    return false; // 限流设施异常时不阻断正常登录
+  }
+}
+
 function tokenUrl(env) {
   return env.GITHUB_TOKEN_URL || 'https://github.com/login/oauth/access_token';
 }
@@ -96,17 +129,18 @@ function handoffPage(data, state) {
     headers: {
       ...SECURITY_HEADERS,
       'Content-Security-Policy':
-        "default-src 'none'; script-src 'unsafe-inline'; form-action http://127.0.0.1:*",
+        `default-src 'none'; script-src 'unsafe-inline'; form-action http://127.0.0.1:${port}`,
     },
   });
 }
 
 async function handleCallback(request, env) {
+  if (await rateLimited(request, 'callback', 20)) return errorPage(429);
   if (!env.GITHUB_CLIENT_SECRET) return errorPage(500);
   const url = new URL(request.url);
   const code = url.searchParams.get('code');
   const state = url.searchParams.get('state');
-  if (url.searchParams.get('error') || !code || !state) return errorPage(400);
+  if (url.searchParams.get('error') || !code || !isValidState(state)) return errorPage(400);
   let data;
   try {
     data = await exchange(env, { code });
@@ -125,8 +159,14 @@ async function handleRefresh(request, env) {
   const json = (status, obj) =>
     new Response(JSON.stringify(obj), {
       status,
-      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+      headers: {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+      },
     });
+  if (await rateLimited(request, 'refresh', 10)) return json(429, { error: 'rate_limited' });
   if (!env.GITHUB_CLIENT_SECRET) return json(500, { error: 'proxy_not_configured' });
   let body;
   try {

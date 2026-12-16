@@ -5,7 +5,13 @@
 name = "github-mcp-connector-oauth"
 main = "src/index.js"
 compatibility_date = "2025-06-01"
-workers_dev = true
+# A9：生产入口为下方自定义域名，关闭 workers.dev 第二入口（避免绕过域名上的 WAF/限流）
+workers_dev = false
+
+# 自定义域名：workers.dev 在部分地区 DNS 不可达，生产回调走此域名
+routes = [
+  { pattern = "oauth.slysly.ccwu.cc", custom_domain = true },
+]
 
 [vars]
 # 公开值，非密钥；与连接器 lib/config.js 的 DEFAULT_CLIENT_ID 保持一致
@@ -18,8 +24,3 @@ enabled = false
 
 [observability.logs]
 invocation_logs = false
-
-# 自定义域名：workers.dev 在部分地区 DNS 不可达，生产回调走此域名
-routes = [
-  { pattern = "oauth.slysly.ccwu.cc", custom_domain = true },
-]

@@ -12,7 +12,7 @@
 - **安全开关**：工具集过滤（`GITHUB_TOOLSETS`）、排除指定工具（`GITHUB_EXCLUDE_TOOLS`）、只读模式（`GITHUB_READ_ONLY`）、Lockdown 内容过滤（`GITHUB_LOCKDOWN`，防公开仓库提示注入）。
 - **对齐官方 MCP 能力**：工具带 `readOnlyHint` / `destructiveHint` / `openWorldHint` 注解；`tools/call` 同时返回文本与 `structuredContent`；提供 Resources（`github-file://{owner}/{repo}/{path}`）与 Prompts（`summarize_pr`、`review_pr`、`triage_issue`）。
 - **本地 git 推送**：`gh_git_push` 在本机仓库真正执行 `git push`，全程非交互、绝不弹凭据框。
-- **GitHub Enterprise**：工具参数 `host` 或环境变量 `GITHUB_HOST` 指定企业域名即可（REST 自动走 `https://<host>/api/v3`，GraphQL 走 `https://<host>/api/graphql`）。
+- **GitHub Enterprise**：环境变量 `GITHUB_HOST`（或 `config.json` 的 `host`）指定企业域名即可；工具参数 `host` 与配置不一致会被拒绝（防 token 被指向任意服务器）（REST 自动走 `https://<host>/api/v3`，GraphQL 走 `https://<host>/api/graphql`）。
 - **弱网友好**：大文件下载支持镜像、代理、分块与空闲超时；`GITHUB_RESOLVE` 可绕过 hosts 劫持 / 本地反代。
 
 ## 快速开始
@@ -67,7 +67,7 @@ VS Code（`.vscode/mcp.json`）用 `servers` 键：
 
 浏览器会自动打开 GitHub 授权页，点授权即可。完成后调用 `gh_status`，看到 `logged_in: true` 即成功。此后所有工具自动携带令牌，无需再次登录。
 
-> 默认授权范围：`repo,workflow,gist,read:org,read:user,notifications,user:email`。需要删仓库权限时，在登录工具的 `scopes` 参数里追加 `delete_repo`（默认未开启）。
+> ⚠️ **默认授权范围较大**：`repo,workflow,gist,read:org,read:user,notifications,user:email`——含私有仓库读写、Actions workflow 修改、gist 与通知。默认未含 `delete_repo`（删仓库需在 `scopes` 追加）。不需要全功能时可在登录时传更小的 `scopes`（如只读场景 `public_repo,read:user`，但部分工具会因权限不足失败）；撤销授权：GitHub → Settings → Applications → Authorized OAuth Apps → 撤销本应用。
 
 ### HTTP / SSE 传输（可选）
 
@@ -93,7 +93,7 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 - Streamable HTTP：`POST /mcp`（请求头 `Accept: text/event-stream` 时以 SSE 返回）；`DELETE /mcp` 关闭会话。
 - Legacy SSE：`GET /sse` 拿到 endpoint 后，向 `/messages?sessionId=...` POST。
 - 健康检查：`GET /health`。
-- 默认只监听 `127.0.0.1:8788`。跨机器访问需显式设置 `GITHUB_MCP_HTTP_HOST=0.0.0.0`，**并务必配置 `GITHUB_MCP_HTTP_TOKEN`**（设置后所有 HTTP 请求需带 `Authorization: Bearer <token>`）。
+- 默认只监听 `127.0.0.1:8788`。**HTTP 模式强制 token**：未设置 `GITHUB_MCP_HTTP_TOKEN` 时启动会自动生成随机 token 并打印到 stderr，客户端请求必须带 `Authorization: Bearer <token>`；固定部署请显式设置该变量。回环绑定时还校验 `Host`/`Origin` 为 localhost 白名单，CORS 仅回环来源（防任意网站驱动本地连接器）。跨机器访问需显式设置 `GITHUB_MCP_HTTP_HOST=0.0.0.0` 并务必固定配置 token。
 - `GITHUB_MCP_TRANSPORT` 取值：不设 / `stdio`（默认，仅 stdio）、`http`（仅 HTTP）、`both`（两者同时）。只设置 `GITHUB_MCP_HTTP_PORT` 也会启用 HTTP（与 stdio 并存）。
 
 ## 登录方式
@@ -147,7 +147,7 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 ### 查看与退出
 
 - `gh_status`：登录状态、账号、登录方式（`oauth-proxy` / `oauth` / `device` / `pat` / `env`）、授权范围、token 是否有效、是否可自动续期、进行中的登录流程。
-- `gh_logout`：删除本机保存的凭证。如需彻底注销，再到 GitHub → Settings → Applications 撤销该 OAuth App 的授权。
+- `gh_logout`：删除本机保存的凭证。若环境变量 token（`GITHUB_TOKEN` 等）存在，它优先级最高仍会生效，工具会明确提示，需移除环境变量才算真正退出。如需彻底注销，再到 GitHub → Settings → Applications 撤销该 OAuth App 的授权。
 
 ## 工具一览
 
@@ -367,7 +367,7 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 | 字段 | 说明 |
 | --- | --- |
 | `client_id` | 自备 OAuth App 的 Client ID |
-| `client_secret` | 自备 OAuth App 的 Client Secret（直连登录与续期用；本机文件，权限 `0600`） |
+| `client_secret_enc` | 自备 OAuth App 的 Client Secret（直连登录成功后与 token 同机制 AES-256-GCM 加密保存；旧版明文 `client_secret` 仍可读，重新登录后自动迁移加密） |
 | `scopes` | 上次登录用的授权范围 |
 | `host` | 默认 GitHub 主机，默认 `github.com`；Enterprise 填企业域名 |
 | `oauth_proxy_url` | 覆盖免配置代理的回调地址（自建 Worker 时用），默认 `https://oauth.slysly.ccwu.cc/callback` |
@@ -417,7 +417,7 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 | `GITHUB_MCP_TRANSPORT` | `stdio` / `http` / `both` | `stdio`（仅 stdio） |
 | `GITHUB_MCP_HTTP_HOST` | HTTP 监听地址 | `127.0.0.1` |
 | `GITHUB_MCP_HTTP_PORT` | HTTP 端口；设置后即使未指定 transport 也启用 HTTP | `8788` |
-| `GITHUB_MCP_HTTP_TOKEN` | 设置后 HTTP 请求需带 `Authorization: Bearer <token>` | — |
+| `GITHUB_MCP_HTTP_TOKEN` | HTTP 请求需带 `Authorization: Bearer <token>`；不设时自动生成随机 token 打印到 stderr | 自动生成 |
 | `GITHUB_MCP_SERVER_NAME` / `GITHUB_MCP_SERVER_TITLE` | 自定义 `serverInfo.name` / `title` | `codearts-github-connector` / `GitHub` |
 | `GITHUB_STRUCTURED_CONTENT` | `0`/`false`/`no`/`off` 时只返回文本、不返回 `structuredContent`（兼容严格客户端） | 开启 |
 
@@ -430,6 +430,9 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 | `GITHUB_DOWNLOAD_PROXY` | 下载用 HTTP(S) 代理（如 `http://127.0.0.1:7890`）；不设回退 `HTTPS_PROXY` / `HTTP_PROXY` | — |
 | `GITHUB_DOWNLOAD_CHUNK_BYTES` | 下载分块大小（字节）；遇网关敏感会自动缩小 | `524288`（512 KB） |
 | `GITHUB_DOWNLOAD_IDLE_TIMEOUT_MS` | 下载空闲超时（长时间无数据才中断，非总时长） | `120000` |
+| `GITHUB_DOWNLOAD_MAX_BYTES` | 单次下载总字节上限 | `2147483648`（2 GiB） |
+| `GITHUB_DOWNLOAD_ALLOW_PRIVATE` | `1` 时允许下载指向私网/loopback/http（仅本地调试，生产勿开） | 关闭 |
+| `GITHUB_MAX_RESPONSE_BYTES` | API 响应体上限 | `67108864`（64 MiB） |
 | `GITHUB_RESOLVE` | DNS 覆盖，绕过 hosts 劫持/本地反代：`1`/`auto` 用真实 DNS 解析 GitHub 域名；或写显式映射 `api.github.com=20.205.243.168,github.com=...` | 关闭 |
 
 **端点覆盖（一般仅测试 / 特殊部署）**
@@ -456,13 +459,17 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 
 ## 安全与隐私
 
-- **凭证只在本机**：token 以 AES-256-GCM 加密保存在数据目录（密钥由机器名 + 用户名 + 本机随机盐经 scrypt 派生），文件权限 `0600`、目录 `0700`。自备 `client_secret` 若写入 `config.json` 同样是 `0600` 本机文件。
-- **免配置登录的取舍**：默认代理模式下，token 会在换取瞬间经过维护者的 Cloudflare Worker 转交一次。Worker 代码在本仓库 [`worker/`](worker/) 开源可审计，设计上 token 不落盘、不写 KV/数据库、不打日志（`observability` 与 `invocation_logs` 均关闭，代码禁止打印 token/code/secret）、不出现在 URL 中（表单 POST 交回本机）、错误页不回显细节。介意的用户请改用自备直连、PAT、设备流或环境变量 token——这些方式完全不经过代理。
+- **凭证只在本机**：token 以 AES-256-GCM 加密保存在数据目录（密钥由机器名 + 用户名 + 本机随机盐经 scrypt 派生），文件权限 `0600`、目录 `0700`；自备 `client_secret` 直连登录后同样加密保存。⚠️ **加密边界**：密钥材料（盐）与密文同在数据目录，加密防的是随手翻看与单文件外泄，**不防数据目录整体被拷走**（拿到目录 + 机器名/用户名即可离线解密）；系统钥匙串集成暂未做，介意者请用环境变量 token 并保护好数据目录权限。
+- **免配置登录的取舍**：⚠️ 默认代理模式下，access token 与 **refresh_token** 在换取/续期（约每 8 小时）时都会经过维护者的 Cloudflare Worker 转交。Worker 不存储，但其运营者与 Cloudflare 基础设施在技术上能看到转交瞬间的明文——这是免配置的固有信任假设。Worker 代码在本仓库 [`worker/`](worker/) 开源可审计，设计上 token 不落盘、不写 KV/数据库、不打日志（`observability` 与 `invocation_logs` 均关闭，代码禁止打印 token/code/secret）、不出现在 URL 中（表单 POST 交回本机）、错误页不回显细节。介意的用户请改用自备直连、PAT、设备流或环境变量 token——这些方式完全不经过代理。
 - **写操作是真的**：合并 PR、改文件、删仓库等会真实作用于 GitHub，执行前请确认目标。删仓库需授权范围含 `delete_repo`，默认未开启。
-- **本机文件读写**：`gh_push_dir` 会递归读取指定本地目录并上传（默认忽略 `.git`/`node_modules`/`dist` 等、跳过二进制与超大文件），建议先 `dry_run: true` 预览；`gh_release_upload_asset` / `gh_release_download_asset` / `gh_actions_artifact_download` 会读写本机文件，请确认路径。
+- **本机文件读写**：`gh_push_dir` 会递归读取指定本地目录并上传（默认忽略 `.git`/`node_modules`/`dist` 等、跳过二进制与超大文件，**默认排除 `.env*`/`*.pem`/`*.key`/`id_rsa*`/`.npmrc`/`credentials*.json` 等密钥类文件与 `.ssh`/`.aws` 等敏感目录，`.env.example` 放行**；`dir` 为 home 根/系统目录时拒绝），建议先 `dry_run: true` 预览。`gh_release_upload_asset` 命中密钥类文件时拒绝上传。下载工具（`gh_release_download_asset` / `gh_actions_artifact_download`）为非只读：目标已存在时默认拒绝、需显式 `overwrite: true`；敏感路径（`.ssh`、shell 启动文件、系统目录）与符号链接目标一律拒绝；下载强制 https 并拦截私网/loopback 重定向（镜像主机与 `GITHUB_DOWNLOAD_ALLOW_PRIVATE=1` 除外）。
 - **签名提交**：GitHub API 无法代替用户生成 GPG/SSH 签名提交；需要签名时请本地签名后用 `gh_git_push` 推送。
 - **最小权限建议**：不放心全量工具时，用 `GITHUB_READ_ONLY=1`、`GITHUB_TOOLSETS`、`GITHUB_EXCLUDE_TOOLS` 收窄暴露面；公开仓库内容场景可开 `GITHUB_LOCKDOWN=1` 降低提示注入风险（best-effort，非权限边界）。
-- **HTTP 传输**：默认只监听回环地址；对外监听务必配置 `GITHUB_MCP_HTTP_TOKEN`。
+- **Lockdown 覆盖范围**：REST 仓库内容与搜索结果按作者 push 权限递归过滤（含嵌套评论/审查）；**`gh_graphql` 在 Lockdown 下直接禁用**（响应无法按仓库/作者可靠过滤）；notifications/gists/raw 文件等无法归属仓库的内容不过滤，仍需人工警惕。
+- **只读副作用说明**：标「只读」的工具仍可能有轻微本地副作用——`gh_status` 触发续期时写回加密凭证、`gh_git_status` 在本地执行 git 命令；下载类工具已改标非只读。
+- **token 出境防护**：`gh_api` 完整 URL 仅允许 `api.github.com`/`uploads.github.com`/配置主机同源，工具参数 `host` 不得偏离配置；API 路径参数统一逐段编码防端点穿越。
+- **本地 git 硬化**：git 子进程只透传白名单环境变量（不带 `GITHUB_*` 密钥），并禁用仓库级 fsmonitor/hooks/ext 传输；分支/远端名做 refspec 注入校验，remote 必须存在于 `git remote` 列表。
+- **HTTP 传输**：默认只监听回环地址且强制 token（未配置自动生成并打印 stderr）；回环绑定校验 Host/Origin 白名单、CORS 仅回环来源。对外监听务必固定配置 `GITHUB_MCP_HTTP_TOKEN`。
 
 ## Worker 代理说明与自部署
 
@@ -489,7 +496,7 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 npm test
 ```
 
-依次运行 `test/` 下八套测试：`e2e.js`（MCP 握手、登录、注解、structuredContent、Resources/Prompts、加密落盘、REST/GraphQL）、`refresh.js`（令牌续期与 PAT 校验）、`lockdown.js`（内容过滤）、`modes.js`（工具集/只读/排除过滤）、`git-push.js`（本地推送与凭据）、`http.js`（HTTP/SSE 传输）、`scenario-dev.js`（开发闭环场景）、`oauth-proxy.js`（免配置代理登录与 Worker 回调）。
+依次运行 `test/` 下九套测试：`e2e.js`（MCP 握手、登录、注解、structuredContent、Resources/Prompts、加密落盘、REST/GraphQL）、`refresh.js`（令牌续期与 PAT 校验）、`lockdown.js`（内容过滤）、`modes.js`（工具集/只读/排除过滤）、`git-push.js`（本地推送与凭据）、`http.js`（HTTP/SSE 传输）、`scenario-dev.js`（开发闭环场景）、`oauth-proxy.js`（免配置代理登录与 Worker 回调）、`security.js`（安全修复回归：HTTP token/Origin、URL 白名单、密钥排除、限流、Lockdown 递归等）。
 
 目录结构：
 
@@ -500,6 +507,7 @@ lib/auth.js         五种登录、凭证加密存取、自动续期
 lib/api.js          GitHub REST / GraphQL 请求
 lib/tools/          92 个工具定义（按领域分文件）与工具集注册表
 lib/download.js     大文件下载（镜像/代理/分块）
+lib/security.js     共享安全层（路径编码、密钥识别、安全落盘、限长读取）
 lib/lockdown.js     Lockdown 内容过滤
 lib/prompts.js      MCP Prompts 模板
 lib/resolve.js      GITHUB_RESOLVE 的 DNS 覆盖
@@ -522,7 +530,7 @@ test/               测试套件
 | `gh_git_push` 认证失败 | 先确认连接器已登录（`gh_status`）；凭据是选用顺序不自动重试，失效的连接器 token 需重新登录；SSH 远端确认 ssh-agent 已加载 key |
 | 令牌解密失败 / 换了机器 | 旧 `auth.json` 与机器绑定无法解密，删除数据目录后重新登录 |
 | 网络超时 / 下载慢 | 检查代理；大文件可设 `GITHUB_DOWNLOAD_MIRROR` 镜像或 `GITHUB_DOWNLOAD_PROXY`；hosts 被劫持时设 `GITHUB_RESOLVE=1` |
-| 企业版连不上 | 设置 `GITHUB_HOST=<企业域名>` 或工具参数 `host`；免配置代理仅适用于 github.com，企业版请用自备直连 / PAT / 设备流 |
+| 企业版连不上 | 设置 `GITHUB_HOST=<企业域名>`（或 config 的 `host`）；工具参数 `host` 与配置不一致会被拒绝；免配置代理仅适用于 github.com，企业版请用自备直连 / PAT / 设备流 |
 | 客户端报 structuredContent 校验错误 | 设置 `GITHUB_STRUCTURED_CONTENT=0` 退回纯文本结果 |
 
 ## License
