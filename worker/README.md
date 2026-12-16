@@ -44,7 +44,16 @@ Worker 持有 OAuth App 的 `client_secret`，替用户完成「授权码换 tok
 
 5. 到 GitHub OAuth App 设置页，把 **Authorization callback URL** 改为
    `https://<Worker 地址>/callback`。
-6. 把真实地址填回连接器：修改 `lib/config.js` 中的
+6. 启用令牌过期与自动续期：在该 OAuth App 设置页左侧进入
+   **Optional features**，找到 **Token expiration** 并加入（按钮显示
+   **Opt-out** 即表示已启用；旧版界面里它叫
+   “Expire user authorization tokens”，不在 General 页）。
+   启用后 access_token 约 8 小时过期，GitHub 同时下发 `refresh_token`，
+   连接器会经 Worker 的 `POST /refresh` 自动续期，用户无需反复重登。
+   注意：启用前已发出的 token 不受影响、也不会补发 `refresh_token`，
+   已登录用户需先在 GitHub「Settings → Applications → Authorized OAuth Apps」
+   撤销该应用的旧授权，再重新跑 `gh_login_oauth`，全新 grant 才会带上。
+7. 把真实地址填回连接器：修改 `lib/config.js` 中的
    `OAUTH_PROXY_CALLBACK_URL` 常量（部署前是占位符），发布新版连接器。
    临时验证也可让用户设置环境变量 `GITHUB_OAUTH_PROXY_URL=https://<Worker 地址>/callback`。
 
