@@ -26,7 +26,7 @@ const prompts = require('./lib/prompts');
 
 const SERVER_NAME = process.env.GITHUB_MCP_SERVER_NAME || 'codearts-github-connector';
 const SERVER_TITLE = process.env.GITHUB_MCP_SERVER_TITLE || 'GitHub';
-const SERVER_VERSION = '1.10.0';
+const SERVER_VERSION = '1.0.0';
 const SUPPORTED_PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const STRUCTURED_CONTENT = !['0', 'false', 'no', 'off'].includes(
   String(process.env.GITHUB_STRUCTURED_CONTENT === undefined ? '1' : process.env.GITHUB_STRUCTURED_CONTENT).trim().toLowerCase()
