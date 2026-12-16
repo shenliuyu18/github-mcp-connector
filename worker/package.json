@@ -1,0 +1,1 @@
+{"description":"Cloudflare Worker OAuth proxy for github-mcp-connector: holds the OAuth App client_secret so users can log in without providing their own client ID/secret.","devDependencies":{"wrangler":"^4.0.0"},"name":"github-mcp-connector-oauth-worker","private":true,"scripts":{"deploy":"wrangler deploy","dev":"wrangler dev"},"type":"module","version":"1.0.0"}

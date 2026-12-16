@@ -47,13 +47,26 @@
 
 1. **环境变量 Token（最稳，推荐用于 CI / 多 harness）**
    在 MCP 配置的 `env` 里设置 `GITHUB_TOKEN`（或 `GH_TOKEN` / `GITHUB_PERSONAL_ACCESS_TOKEN`），启动即生效，不需要 `gh_login`，也不会因为本地登录文件失效而掉线。
-2. **OAuth 授权码（`gh_login_oauth`，Qoder 式体验）**
-   浏览器点一下授权，本地 `127.0.0.1:8787` 回调接收；自动保存并静默刷新。
-   需要先把 OAuth App 的 `client_secret` 写入 `config.json` 或环境变量 `GITHUB_CLIENT_SECRET`。
+2. **OAuth 授权码（`gh_login_oauth`，Qoder 式体验，免配置）**
+   浏览器点一下授权即可，**无需自备 client ID / secret**：默认使用内置 Client ID，
+   经开源的 OAuth 代理 Worker（见 [`worker/`](worker/README.md)）完成授权码换 token，
+   token 以表单 POST 交回本地 `127.0.0.1:8787` 并加密保存，过期自动静默刷新。
+   若你已自备 `client_id` + `client_secret`（`config.json` 或环境变量
+   `GITHUB_CLIENT_SECRET`），则自动改走直连流程，完全不经过代理。
 3. **PAT（`gh_login_pat`）**
    粘贴 classic 或 fine-grained PAT，加密保存到本机。classic 可选永不过期，fine-grained 最长 1 年。
 4. **设备流（`gh_login`）**
    免创建 PAT，但 access token 约 8 小时过期；只有拿到 `refresh_token` 且刷新请求成功时才会自动续期（GitHub App 刷新还需要 `GITHUB_CLIENT_SECRET`）。若没有 secret，建议改用前三种方式。
+
+### 免配置登录与隐私
+
+`gh_login_oauth` 默认的免配置登录会让 token 经过维护者部署的 Cloudflare Worker
+转交一次（Worker 持有 OAuth App 的 client_secret，替你完成换 token）。
+Worker 代码在本仓库 [`worker/`](worker/) 开源可审计，设计上：token 不落盘、
+不写日志（`observability` 与 `invocation_logs` 均关闭）、不出现在 URL 中，
+只以表单 POST 交回你本机后加密保存。如果你介意 token 经过第三方服务器，
+请改用自备 `client_id`/`client_secret` 的直连方式，或 PAT / 设备流——
+这三种方式完全不经过代理。
 
 > 环境变量 Token 优先级最高，会覆盖 `auth.json`。请使用最小权限的 fine-grained PAT，并避免把 Token 提交到仓库。
 

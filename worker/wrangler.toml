@@ -1,0 +1,20 @@
+# GitHub OAuth 代理 Worker 部署配置
+# 部署步骤见同目录 README.md。client_secret 不要写在这里，
+# 用 `wrangler secret put GITHUB_CLIENT_SECRET` 存入（加密存储，后台不可见明文）。
+
+name = "github-mcp-connector-oauth"
+main = "src/index.js"
+compatibility_date = "2025-06-01"
+workers_dev = true
+
+[vars]
+# 公开值，非密钥；与连接器 lib/config.js 的 DEFAULT_CLIENT_ID 保持一致
+GITHUB_CLIENT_ID = "Ov23liI1QOeuszYJWO12"
+
+# 隐私关键项：关闭日志，避免 GitHub 回调 URL（含 code）被 Workers Logs 记录。
+# 不要为了调试在生产环境打开；确需调试时用 `wrangler tail` 临时看，且勿打印 token。
+[observability]
+enabled = false
+
+[observability.logs]
+invocation_logs = false
