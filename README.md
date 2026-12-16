@@ -106,7 +106,7 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 调用 gh_login_oauth
 ```
 
-- 无需任何配置：连接器内置 OAuth App 的 Client ID（`Ov23liI1QOeuszYJWO12`，公开值、非密钥），授权回调指向维护者部署的开源代理 Worker（`https://github-mcp-connector-oauth.shenliuyu18.workers.dev/callback`），由 Worker 持有 client_secret 完成「授权码换 token」。
+- 无需任何配置：连接器内置 OAuth App 的 Client ID（`Ov23liI1QOeuszYJWO12`，公开值、非密钥），授权回调指向维护者部署的开源代理 Worker（`https://oauth.slysly.ccwu.cc/callback`），由 Worker 持有 client_secret 完成「授权码换 token」。
 - token 由 Worker 以表单 POST 交回本机 `127.0.0.1:8787/callback`（端口可用 `port` 参数改），连接器校验随机 `state` 后加密保存；`state` 不匹配的请求一律拒绝。
 - 代理模式下本地没有 secret，`refresh_token` 续期同样经 Worker 的 `POST /refresh` 转交。
 - 隐私取舍见[安全与隐私](#安全与隐私)；介意的话用下面任意一种方式，完全不经过代理。
@@ -370,7 +370,7 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 | `client_secret` | 自备 OAuth App 的 Client Secret（直连登录与续期用；本机文件，权限 `0600`） |
 | `scopes` | 上次登录用的授权范围 |
 | `host` | 默认 GitHub 主机，默认 `github.com`；Enterprise 填企业域名 |
-| `oauth_proxy_url` | 覆盖免配置代理的回调地址（自建 Worker 时用），默认 `https://github-mcp-connector-oauth.shenliuyu18.workers.dev/callback` |
+| `oauth_proxy_url` | 覆盖免配置代理的回调地址（自建 Worker 时用），默认 `https://oauth.slysly.ccwu.cc/callback` |
 
 ### 环境变量
 
@@ -477,7 +477,7 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
   → 连接器校验 state 后 AES-256-GCM 加密保存 token
 ```
 
-当前维护者部署的地址：`https://github-mcp-connector-oauth.shenliuyu18.workers.dev`（回调路径 `/callback`，续期路径 `/refresh`）。
+当前维护者部署的地址：`https://oauth.slysly.ccwu.cc`（回调路径 `/callback`，续期路径 `/refresh`）。
 
 想自己部署一份（用自己的 OAuth App + 自己的 Cloudflare 账号，免费版额度足够）：见 [`worker/README.md`](worker/README.md)。部署后把连接器指向你的 Worker：设置环境变量 `GITHUB_OAUTH_PROXY_URL=https://<你的 Worker 地址>/callback`，或在 `config.json` 写 `oauth_proxy_url`；同时把你 OAuth App 的 Authorization callback URL 改为该地址。注意 OAuth App 只有一个 callback URL：改成 Worker 地址后，直连流程需另建一个 callback 填 `http://127.0.0.1:8787/callback` 的 OAuth App。
 
