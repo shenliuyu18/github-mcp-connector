@@ -1,274 +1,49 @@
-# GitHub MCP 连接器（通用）
+# GitHub MCP 连接器
 
-一次设备流（Device Flow）登录，之后长期免登录调用 GitHub 全功能。基于 MCP（Model Context Protocol）stdio 实现，零第三方依赖，只需本机 Node.js ≥ 18。
+一个零第三方依赖的 GitHub MCP（Model Context Protocol）服务器：只需本机 Node.js ≥ 18，浏览器里点一下授权即可登录，之后长期免登录地让 AI 助手调用 GitHub 全功能——92 个语义化工具覆盖仓库、Issue、PR、Actions、Release、Projects、Discussions、安全告警与本地 `git push`，另有万能 REST / GraphQL 透传兜底。
 
 ## 特性
 
-- **一次登录，长期有效**：支持两种方式 —— ①浏览器输入 8 位验证码完成设备流授权；②直接粘贴 Personal Access Token（PAT）。设备流 token 若带 `refresh_token`，过期时会自动静默续期；PAT 则长期不过期，彻底告别频繁重登。令牌均 AES-256-GCM 加密保存在本机。
-- **令牌加密**：AES-256-GCM，密钥绑定当前机器与用户账户，`auth.json` 中不含明文令牌。
-- **全功能覆盖**：91 个语义化工具 + 万能 `gh_api`（任意 REST 接口）+ `gh_graphql`（v4 API），GitHub 新接口无需等待连接器升级。
-- **双传输、跨 harness**：同一套工具支持 stdio 与 Streamable HTTP / Legacy SSE，可直接接入 Claude Desktop、Cursor、Cline、VS Code、LangChain 等；品牌名与结构化输出可配置。
-- **工具集与安全开关**：支持按工具集启用（`GITHUB_TOOLSETS`）、排除指定工具（`GITHUB_EXCLUDE_TOOLS`）、只读模式（`GITHUB_READ_ONLY`）与 Lockdown 内容过滤（`GITHUB_LOCKDOWN`）。
-- **对齐官方 MCP 的关键能力**：工具带只读/破坏性注解；`tools/call` 返回 `structuredContent` 结构化输出；提供 Resources（`github-file://`）与常用 Prompts。
-- **更全的领域覆盖**：新增 Projects (v2)、Discussions、Dependabot、Code Scanning、Secret Scanning 工具。
-- **原生支持 GitHub Enterprise**：工具参数 `host` 或环境变量 `GITHUB_HOST` 指定企业域名即可。
+- **免配置登录（默认）**：调用 `gh_login_oauth`，浏览器打开 GitHub 授权页，点一下「Authorize」就完成——不需要自己创建 OAuth App、不需要填 client ID / secret。原理见[登录方式](#登录方式)与[Worker 代理](#worker-代理说明与自部署)。
+- **登录方式齐全**：免配置 OAuth 代理、自备 client_id/secret 直连、PAT、设备流、环境变量 token 五种，按需选用；带 `refresh_token` 时过期自动静默续期。
+- **令牌加密落盘**：token 以 AES-256-GCM 加密保存在本机数据目录，密钥由机器名 + 用户名 + 本机随机盐经 scrypt 派生，`auth.json` 里没有明文。
+- **92 个工具 + 万能透传**：语义化工具之外，`gh_api` 可调用任意 REST 接口、`gh_graphql` 可执行任意 GraphQL 查询，GitHub 出新接口不用等连接器升级。
+- **双传输**：默认 stdio；也可开 Streamable HTTP / Legacy SSE（`POST /mcp`、`GET /sse`），接入只支持 URL 的客户端。
+- **安全开关**：工具集过滤（`GITHUB_TOOLSETS`）、排除指定工具（`GITHUB_EXCLUDE_TOOLS`）、只读模式（`GITHUB_READ_ONLY`）、Lockdown 内容过滤（`GITHUB_LOCKDOWN`，防公开仓库提示注入）。
+- **对齐官方 MCP 能力**：工具带 `readOnlyHint` / `destructiveHint` / `openWorldHint` 注解；`tools/call` 同时返回文本与 `structuredContent`；提供 Resources（`github-file://{owner}/{repo}/{path}`）与 Prompts（`summarize_pr`、`review_pr`、`triage_issue`）。
+- **本地 git 推送**：`gh_git_push` 在本机仓库真正执行 `git push`，全程非交互、绝不弹凭据框。
+- **GitHub Enterprise**：工具参数 `host` 或环境变量 `GITHUB_HOST` 指定企业域名即可（REST 自动走 `https://<host>/api/v3`，GraphQL 走 `https://<host>/api/graphql`）。
+- **弱网友好**：大文件下载支持镜像、代理、分块与空闲超时；`GITHUB_RESOLVE` 可绕过 hosts 劫持 / 本地反代。
 
-## 一次性准备：创建 GitHub OAuth App（约 30 秒）
+## 快速开始
 
-设备流需要一个 OAuth App 的 Client ID。每个账号只需创建一次：
+### 1. 获取代码
 
-1. 打开 <https://github.com/settings/developers>，点 **New OAuth App**。
-2. 填写：
-   - **Application name**：任意，例如 `CodeArts GitHub Connector`
-   - **Homepage URL**：`http://localhost`
-   - **Authorization callback URL**：`http://127.0.0.1:8787/callback`（设备流不使用，但表单必填）
-3. 创建后在应用详情页勾选 **Enable Device Flow**（必须）。
-4. 复制 **Client ID**。
-
-> Client ID 不是密钥，可安全保存。设备流不需要 Client Secret。
-
-## 首次登录
-
-在 CodeArts 对话中让助手调用连接器：
-
-```
-调用 gh_login，client_id 填 <你的 Client ID>
+```bash
+git clone https://github.com/shenliuyu18/github-mcp-connector.git
+cd github-mcp-connector
+node --version   # 需要 >= 18；零依赖，无需 npm install
 ```
 
-连接器会自动打开 GitHub 授权页。在页面输入返回的 8 位验证码并确认授权，然后：
+### 2. 接入 MCP 客户端（stdio）
 
-```
-调用 gh_status 查看登录结果
-```
-
-看到 `logged_in: true` 即成功。此后所有工具自动携带令牌，无需再次登录。也可把 Client ID 写入 `config.json` 或环境变量 `GITHUB_CLIENT_ID`，之后 `gh_login` 无需再传参。
-
-## 三种登录方式（按稳定性排序）
-
-1. **环境变量 Token（最稳，推荐用于 CI / 多 harness）**
-   在 MCP 配置的 `env` 里设置 `GITHUB_TOKEN`（或 `GH_TOKEN` / `GITHUB_PERSONAL_ACCESS_TOKEN`），启动即生效，不需要 `gh_login`，也不会因为本地登录文件失效而掉线。
-2. **OAuth 授权码（`gh_login_oauth`，Qoder 式体验，免配置）**
-   浏览器点一下授权即可，**无需自备 client ID / secret**：默认使用内置 Client ID，
-   经开源的 OAuth 代理 Worker（见 [`worker/`](worker/README.md)）完成授权码换 token，
-   token 以表单 POST 交回本地 `127.0.0.1:8787` 并加密保存，过期自动静默刷新。
-   若你已自备 `client_id` + `client_secret`（`config.json` 或环境变量
-   `GITHUB_CLIENT_SECRET`），则自动改走直连流程，完全不经过代理。
-3. **PAT（`gh_login_pat`）**
-   粘贴 classic 或 fine-grained PAT，加密保存到本机。classic 可选永不过期，fine-grained 最长 1 年。
-4. **设备流（`gh_login`）**
-   免创建 PAT，但 access token 约 8 小时过期；只有拿到 `refresh_token` 且刷新请求成功时才会自动续期（GitHub App 刷新还需要 `GITHUB_CLIENT_SECRET`）。若没有 secret，建议改用前三种方式。
-
-### 免配置登录与隐私
-
-`gh_login_oauth` 默认的免配置登录会让 token 经过维护者部署的 Cloudflare Worker
-转交一次（Worker 持有 OAuth App 的 client_secret，替你完成换 token）。
-Worker 代码在本仓库 [`worker/`](worker/) 开源可审计，设计上：token 不落盘、
-不写日志（`observability` 与 `invocation_logs` 均关闭）、不出现在 URL 中，
-只以表单 POST 交回你本机后加密保存。如果你介意 token 经过第三方服务器，
-请改用自备 `client_id`/`client_secret` 的直连方式，或 PAT / 设备流——
-这三种方式完全不经过代理。
-
-> 环境变量 Token 优先级最高，会覆盖 `auth.json`。请使用最小权限的 fine-grained PAT，并避免把 Token 提交到仓库。
-
-## 用 PAT 登录（推荐，不再频繁重登）
-
-设备流签发的 token 若属于「会过期」的类型（GitHub App 或组织强制 token 过期），默认约 8 小时失效。若连接器拿不到 `refresh_token` 就无法自动续期，只能反复登录。最稳的做法是直接用 PAT：
-
-```
-调用 gh_login_pat，token 填 ghp_xxx（classic）或 github_pat_xxx（fine-grained）
-```
-
-PAT 建议有效期设为最长（fine-grained 最长 1 年；classic 可选 No expiration），即可长期免登录。连接器会先调用 `/user` 校验令牌再加密保存。
-
-> 若你仍偏好设备流：只要 GitHub 返回了 `refresh_token`，连接器会自动续期；可在 `gh_status` 中查看 `refreshable: true` 与 `access_token_expires_at`。
-
-## 配置
-
-数据目录：`%USERPROFILE%\.codearts\mcp\github-connector\`
-
-| 文件 | 说明 |
-|------|------|
-| `config.json` | `{"client_id": "...", "scopes": "...", "host": "github.com"}` |
-| `auth.json` | 加密后的令牌（AES-256-GCM） |
-| `auth.salt` | 本机加盐值 |
-
-默认授权范围：`repo,workflow,gist,read:org,read:user,notifications,user:email`。如需删除仓库，请在 `gh_login` 的 `scopes` 中追加 `delete_repo`。
-
-环境变量（可选）：
-
-| 变量 | 用途 |
-|------|------|
-| `GITHUB_CLIENT_ID` | OAuth App 的 Client ID |
-| `GITHUB_HOST` | 默认 GitHub 主机（企业版域名） |
-| `GITHUB_API_BASE` / `GITHUB_OAUTH_BASE` / `GITHUB_GRAPHQL_URL` | 覆盖端点（一般仅测试使用） |
-
-## 高级配置（工具集 / 只读 / Lockdown）
-
-融入官方 GitHub MCP 的配置能力，均通过环境变量控制（写在 `mcp_settings.json` 的 `env` 里即可）：
-
-| 变量 | 作用 | 示例 |
-|------|------|------|
-| `GITHUB_TOOLSETS` | 只启用指定工具集（逗号分隔）；留空=全部 | `repos,issues,pull_requests` |
-| `GITHUB_EXCLUDE_TOOLS` | 排除指定工具（优先级最高） | `gh_repo_delete,gh_pr_merge` |
-| `GITHUB_READ_ONLY` | `1` 时只暴露只读工具，并拒绝所有写调用 | `1` |
-| `GITHUB_LOCKDOWN` | `1` 时对公开仓库内容按作者 push 权限过滤（best-effort，防提示注入） | `1` |
-| `GITHUB_MCP_TRANSPORT` | 传输模式：`stdio`（默认）/`http`/`both` | `http` |
-| `GITHUB_MCP_HTTP_HOST` | HTTP 监听地址，默认 `127.0.0.1` | `0.0.0.0` |
-| `GITHUB_MCP_HTTP_PORT` | HTTP 端口，默认 `8788`（设置后即使未指定 transport 也会启用 HTTP） | `8788` |
-| `GITHUB_MCP_HTTP_TOKEN` | 可选 Bearer Token，设置后所有 HTTP 请求需带 `Authorization: Bearer <token>` | `secret` |
-| `GITHUB_MCP_SERVER_NAME` / `GITHUB_MCP_SERVER_TITLE` | 自定义 `serverInfo.name` / `title` | `my-github` |
-| `GITHUB_STRUCTURED_CONTENT` | `0` 时只返回文本、不返回 `structuredContent`（兼容严格客户端） | `0` |
-| `GITHUB_TOKEN` / `GH_TOKEN` / `GITHUB_PERSONAL_ACCESS_TOKEN` | 直接用环境变量 Token 登录，无需本地登录文件，优先级最高 | `ghp_...` |
-| `GITHUB_CLIENT_SECRET` | 刷新设备流 token 时使用的 OAuth App Secret（GitHub App 必填） | `...` |
-| `GITHUB_DOWNLOAD_MIRROR` | 大文件下载镜像前缀（如 `https://gh-proxy.com/` 或 `https://ghfast.top/`）。对 Release 资产优先走镜像加速；直连慢/被墙时强烈建议 | `https://gh-proxy.com/` |
-| `GITHUB_RESOLVE` | 绕过 hosts 劫持/本地反代的 DNS 覆盖：`1`/`auto` 时对 GitHub 域名用真实 DNS 解析（无视 hosts）；也可写显式映射 `api.github.com=20.205.243.168,github.com=...`；不设=关闭 | `1` |
-| `GITHUB_DOWNLOAD_PROXY` | 下载用 HTTP(S) 代理（如 `http://127.0.0.1:7890`）；不设则回退到标准 `HTTPS_PROXY`/`HTTP_PROXY` | `http://127.0.0.1:7890` |
-| `GITHUB_DOWNLOAD_CHUNK_BYTES` | 下载分块大小（字节），默认 512KB；遇网关对单块敏感会自动缩小到 64KB | `524288` |
-| `GITHUB_DOWNLOAD_IDLE_TIMEOUT_MS` | 下载"空闲"超时（长时间无数据才中断，非总时长），默认 120000 | `120000` |
-
-可用工具集：`context`、`core`、`search`、`repos`、`issues`、`pull_requests`、`actions`、`releases`、`tags`、`labels`、`git`、`gists`、`orgs`、`users`、`notifications`、`projects`、`discussions`、`dependabot`、`code_security`、`secret_protection`。
-
-示例（只读 + 精简）：
-
-```json
-{ "mcpServers": { "github": { "command": "node",
-  "args": ["C:\\...\\github-connector\\index.js"],
-  "env": { "GITHUB_READ_ONLY": "1", "GITHUB_TOOLSETS": "repos,issues,pull_requests" } } } }
-```
-
-## MCP 能力（工具注解 / 结构化输出 / Resources / Prompts）
-
-- **工具注解**：每个工具带 `readOnlyHint` / `destructiveHint` / `openWorldHint`，客户端可据此提示风险或在只读沙箱中禁用破坏性操作。
-- **结构化输出**：`tools/call` 在文本之外同时返回 `structuredContent`（对象；数组会包装为 `{ items: [...] }`），便于程序化解析。
-- **Resources**：资源模板 `github-file://{owner}/{repo}/{path}`，可直接读取仓库文件为纯文本。
-- **Prompts**：内置 `summarize_pr`、`review_pr`、`triage_issue` 三个工作流模板。
-
-## 工具清单
-
-**账户**
-
-| 工具 | 说明 |
-|------|------|
-| `gh_login` | 设备流登录（返回验证码与授权链接；有 refresh_token 时自动续期） |
-| `gh_login_pat` | 用 Personal Access Token 直接登录（长期有效，推荐） |
-| `gh_status` | 查看登录状态、登录方式、账号、scope、令牌有效性、是否可自动续期 |
-| `gh_logout` | 删除本机凭证 |
-
-**通用**
-
-| 工具 | 说明 |
-|------|------|
-| `gh_api` | 任意 REST 接口（GET/POST/PATCH/PUT/DELETE，自定义 query/body/accept） |
-| `gh_graphql` | GraphQL v4 查询 |
-| `gh_search` | 搜索代码 / 仓库 / Issue 与 PR / 用户 / 提交 / 主题 |
-
-**仓库与代码**
-
-| 工具 | 说明 |
-|------|------|
-| `gh_repo_get` / `gh_repo_list` / `gh_repo_create` / `gh_repo_update` / `gh_repo_delete` | 仓库信息与增改删 |
-| `gh_repo_contents` | 读取目录或文件（自动 base64 解码文本） |
-| `gh_repo_write_file` / `gh_repo_delete_file` | 提交文件的新增/修改/删除 |
-| `gh_branch_list` / `gh_branch_create` / `gh_commit_list` | 分支与提交 |
-| `gh_push_files` | 一次性批量提交多个文件，等效一次 `git push`（可整库写入/更新/删除，原子提交） |
-| `gh_push_dir` | 读取本地目录并递归整库推送到仓库（默认忽略 `.git`/`node_modules` 等，跳过二进制，支持 `dry_run` 预览） |
-| `gh_branch_delete` | 删除分支（合并后清理） |
-| `gh_git_status` / `gh_git_push` | 查看本地仓库状态、真正执行 `git push`（全程非交互，不弹凭据框） |
-
-**Issue 与 PR**
-
-| 工具 | 说明 |
-|------|------|
-| `gh_issue_list` / `gh_issue_get` / `gh_issue_create` / `gh_issue_update` / `gh_issue_comment` | Issue 全流程 |
-| `gh_pr_list` / `gh_pr_get` / `gh_pr_create` / `gh_pr_update` | PR 查询与创建 |
-| `gh_pr_merge` | 合并（merge / squash / rebase） |
-| `gh_pr_review` | 审查（批准 / 请求修改 / 评论，支持行内评论） |
-| `gh_pr_diff` / `gh_pr_comments` / `gh_pr_checks` | 查看 PR 变更 patch/diff、讨论与审查意见、CI 检查状态 |
-| `gh_pr_request_reviewers` / `gh_pr_update_branch` | 请求/移除审查人、更新 PR 分支 |
-| `gh_pr_set_draft` / `gh_pr_auto_merge` | 草稿 ↔ 正式切换、开启/关闭自动合并 |
-| `gh_pr_review_threads` / `gh_pr_resolve_thread` / `gh_pr_review_reply` | 审查线程列表、解决/重开、回复行内评论 |
-
-**CI/CD、发布及其他**
-
-| 工具 | 说明 |
-|------|------|
-| `gh_actions_runs` / `gh_actions_run` / `gh_actions_logs` | 运行记录、详情、日志 |
-| `gh_actions_dispatch` / `gh_actions_cancel` / `gh_actions_rerun` | 触发、取消、重跑 |
-| `gh_actions_jobs` / `gh_actions_artifacts` | 作业明细（含步骤结果）、构建产物列表 |
-| `gh_actions_artifact_download` | 下载构建产物（zip）到本地 |
-| `gh_actions_workflows` / `gh_actions_workflow_toggle` | workflow 列表与启用/禁用 |
-| `gh_commit_status_create` | 上报 commit 状态（外部 CI） |
-| `gh_release_list` / `gh_release_create` / `gh_release_update` / `gh_release_delete` | 发布管理全流程 |
-| `gh_release_upload_asset` / `gh_release_download_asset` | Release 资产（二进制）上传/下载 |
-| `gh_tag_list` / `gh_tag_create` | Tag 列表与创建（轻量/附注） |
-| `gh_label_list` / `gh_label_write` | 标签列表与增改删 |
-| `gh_gist_create` / `gh_gist_list` | Gist |
-| `gh_org_repos` / `gh_org_members` / `gh_user_get` / `gh_notifications` | 组织、用户、通知 |
-
-**协作与仓库设置**
-
-| 工具 | 说明 |
-|------|------|
-| `gh_repo_topics` / `gh_repo_topics_set` | 仓库 topics 查询与全量设置 |
-| `gh_repo_collaborators` / `gh_repo_collaborator_set` / `gh_repo_collaborator_remove` | 协作者列表、授权与移除 |
-| `gh_branch_protection` | 查询分支保护规则（未保护返回 protected=false） |
-| `gh_issue_lock` / `gh_issue_unlock` / `gh_issue_transfer` | Issue 锁定/解锁/跨仓库转移 |
-| `gh_discussion_answer` | 标记/取消 Discussion 答案 |
-
-**项目 / 讨论 / 安全**
-
-| 工具 | 说明 |
-|------|------|
-| `gh_project_list` / `gh_project_items` | 列出 Projects (v2) 及其条目（GraphQL） |
-| `gh_discussion_list` / `gh_discussion_get` / `gh_discussion_comment` | Discussions 列表、详情与评论 |
-| `gh_dependabot_alerts` / `gh_dependabot_alert` | Dependabot 依赖漏洞告警 |
-| `gh_code_scanning_alerts` | Code Scanning 告警 |
-| `gh_secret_scanning_alerts` | Secret Scanning 告警 |
-
-## 安全说明
-
-- 令牌仅保存在本机数据目录，文件权限已限制为当前用户（Windows ACL / `mode 0600`）。
-- 写操作（合并 PR、改文件、删仓库等）会真实作用于 GitHub，请确认目标后再执行。
-- `gh_push_dir` 会读取本机指定目录的文件并上传，请仅指向预期目录，建议先设 `dry_run: true` 预览。
-- `gh_release_upload_asset` / `gh_release_download_asset` / `gh_actions_artifact_download` 会读写本机文件，请确认路径。
-- GitHub API 无法代替用户生成 GPG/SSH 签名提交；需要签名时请在本地签名后用 `gh_push_files` / `gh_push_dir` 推送。
-- `gh_git_push` 会执行本机 `git push` 并读取本机 git 凭据；已强制非交互（`GIT_TERMINAL_PROMPT=0`、`GCM_INTERACTIVE=never`、`GIT_ASKPASS` 指向失败脚本、SSH `BatchMode`），**绝不会弹出凭据选择框**，无凭据时直接失败。
-- 删除仓库需在授权范围中包含 `delete_repo`，默认未开启。
-- 如需彻底注销，可调用 `gh_logout`，并在 GitHub → Settings → Applications 中撤销该 OAuth App 的授权。
-
-## 本地 git 推送（非交互）
-
-`gh_git_push` 的凭据来源，全程静默：
-
-1. 用 `git credential fill` 读取本机 credential helper 已保存的凭据；
-2. 读不到且目标是本连接器配置的 GitHub 主机时，回退使用连接器已保存的 token；
-3. SSH 远端直接使用本机 ssh-agent / key（`BatchMode=yes`，不会提示密码或口令）。
-
-HTTPS 认证通过 `http.extraheader` 以环境变量注入，不出现在命令行参数里。若从未保存过凭据，请先在命令行成功执行一次 `git push`（让 Git Credential Manager 保存），或改用 SSH key + ssh-agent；否则工具会立即失败而不是等待输入。
-
-## 在其他 harness 中使用
-
-连接器不依赖 CodeArts：纯 Node ≥ 18，标准 MCP 协议。以下均指同一个 `index.js`。
-
-**Claude Desktop / Cursor / Cline（stdio）**
+把下面这段加进你的 MCP 客户端配置（Claude Desktop 的 `claude_desktop_config.json`、Cursor 的 `.cursor/mcp.json`、Cline 的 MCP 设置等结构相同），路径换成克隆目录的绝对路径：
 
 ```json
 {
   "mcpServers": {
     "github": {
       "command": "node",
-      "args": ["<ABS_PATH>/github-connector/index.js"],
-      "env": { "GITHUB_MCP_SERVER_NAME": "my-github" }
+      "args": ["/absolute/path/to/github-mcp-connector/index.js"],
+      "env": {}
     }
   }
 }
 ```
 
-- Claude Desktop：`claude_desktop_config.json`
-- Cursor：`.cursor/mcp.json`（同上结构）
-- Cline：MCP Servers 设置里粘贴同一段 JSON
+Windows 路径注意转义反斜杠，例如 `"C:\\Users\\you\\github-mcp-connector\\index.js"`。
 
-**VS Code（`.vscode/mcp.json`）**
+VS Code（`.vscode/mcp.json`）用 `servers` 键：
 
 ```json
 {
@@ -276,31 +51,29 @@ HTTPS 认证通过 `http.extraheader` 以环境变量注入，不出现在命令
     "github": {
       "type": "stdio",
       "command": "node",
-      "args": ["<ABS_PATH>/github-connector/index.js"]
+      "args": ["/absolute/path/to/github-mcp-connector/index.js"]
     }
   }
 }
 ```
 
-**LangChain / LangGraph（Python）**
+### 3. 登录
 
-```python
-from langchain_mcp_adapters.client import MultiServerMCPClient
+在对话里让助手调用：
 
-client = MultiServerMCPClient({
-    "github": {
-        "transport": "stdio",
-        "command": "node",
-        "args": ["<ABS_PATH>/github-connector/index.js"],
-    }
-})
-tools = await client.get_tools()
+```
+调用 gh_login_oauth 登录 GitHub
 ```
 
-**只支持 URL 的远程 harness（HTTP/SSE）**
+浏览器会自动打开 GitHub 授权页，点授权即可。完成后调用 `gh_status`，看到 `logged_in: true` 即成功。此后所有工具自动携带令牌，无需再次登录。
+
+> 默认授权范围：`repo,workflow,gist,read:org,read:user,notifications,user:email`。需要删仓库权限时，在登录工具的 `scopes` 参数里追加 `delete_repo`（默认未开启）。
+
+### HTTP / SSE 传输（可选）
+
+只支持 URL 的客户端可以走 HTTP：
 
 ```bash
-# 启动 HTTP 传输（仅 HTTP）
 GITHUB_MCP_TRANSPORT=http GITHUB_MCP_HTTP_PORT=8788 \
 GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 ```
@@ -317,33 +90,440 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 }
 ```
 
-- Streamable HTTP：`POST /mcp`（`Accept: text/event-stream` 时以 SSE 返回）；`DELETE /mcp` 关闭会话。
-- Legacy SSE：`GET /sse` 获取 endpoint，随后向 `/messages?sessionId=...` POST。
+- Streamable HTTP：`POST /mcp`（请求头 `Accept: text/event-stream` 时以 SSE 返回）；`DELETE /mcp` 关闭会话。
+- Legacy SSE：`GET /sse` 拿到 endpoint 后，向 `/messages?sessionId=...` POST。
 - 健康检查：`GET /health`。
-- 默认只监听 `127.0.0.1`；跨机器访问请显式设置 `GITHUB_MCP_HTTP_HOST=0.0.0.0` **并务必配置 `GITHUB_MCP_HTTP_TOKEN`**。
+- 默认只监听 `127.0.0.1:8788`。跨机器访问需显式设置 `GITHUB_MCP_HTTP_HOST=0.0.0.0`，**并务必配置 `GITHUB_MCP_HTTP_TOKEN`**（设置后所有 HTTP 请求需带 `Authorization: Bearer <token>`）。
+- `GITHUB_MCP_TRANSPORT` 取值：不设 / `stdio`（默认，仅 stdio）、`http`（仅 HTTP）、`both`（两者同时）。只设置 `GITHUB_MCP_HTTP_PORT` 也会启用 HTTP（与 stdio 并存）。
 
-**结构化输出兼容**：若客户端严格校验 `structuredContent`，设置 `GITHUB_STRUCTURED_CONTENT=0` 即可退回纯文本结果。
+## 登录方式
 
-## 许可证
+五种方式任选其一。环境变量 token 优先级最高，会覆盖本机登录文件；其余方式登录后都把凭证加密保存在本机。
 
-MIT，见 [LICENSE](./LICENSE)。
+### 1. 免配置 OAuth（默认，推荐）
+
+```
+调用 gh_login_oauth
+```
+
+- 无需任何配置：连接器内置 OAuth App 的 Client ID（`Ov23liI1QOeuszYJWO12`，公开值、非密钥），授权回调指向维护者部署的开源代理 Worker（`https://github-mcp-connector-oauth.shenliuyu18.workers.dev/callback`），由 Worker 持有 client_secret 完成「授权码换 token」。
+- token 由 Worker 以表单 POST 交回本机 `127.0.0.1:8787/callback`（端口可用 `port` 参数改），连接器校验随机 `state` 后加密保存；`state` 不匹配的请求一律拒绝。
+- 代理模式下本地没有 secret，`refresh_token` 续期同样经 Worker 的 `POST /refresh` 转交。
+- 隐私取舍见[安全与隐私](#安全与隐私)；介意的话用下面任意一种方式，完全不经过代理。
+- 参数：`scopes`（授权范围）、`port`（本地回调端口，默认 8787）、`open_browser`（默认 true）、`use_proxy`（`true` 强制代理、`false` 强制直连、不填自动判断）。
+
+### 2. 自备 client_id / secret 直连
+
+在 [GitHub Developer settings](https://github.com/settings/developers) 创建自己的 OAuth App，**Authorization callback URL** 填 `http://127.0.0.1:8787/callback`，然后把 client_id 与 client_secret 提供给连接器（任一方式）：
+
+- 环境变量 `GITHUB_CLIENT_ID` + `GITHUB_CLIENT_SECRET`（写在 MCP 配置的 `env` 里）；或
+- 数据目录 `config.json` 里的 `client_id` / `client_secret` 字段；或
+- 调用 `gh_login_oauth` 时传 `client_id` 参数（secret 仍需来自环境变量或 config.json）。
+
+检测到自备 secret 时自动改走直连：GitHub 直接回调本机，本地用 secret 换 token，全程不经过代理。注意：只自备 client_id、没有 secret 时仍走免配置代理（除非 `use_proxy: false`，那会因缺 secret 报错）。
+
+### 3. PAT（`gh_login_pat`）
+
+```
+调用 gh_login_pat，token 填 ghp_xxx（classic）或 github_pat_xxx（fine-grained）
+```
+
+连接器先调用 `/user` 校验，再加密保存。classic 可选永不过期，fine-grained 最长 1 年；适合一次配置、长期免登录。请使用最小权限，并避免把 token 提交到仓库。
+
+### 4. 设备流（`gh_login`）
+
+需要自备 OAuth App 的 Client ID（创建步骤同上，另需在应用详情页勾选 **Enable Device Flow**；设备流不需要 secret）：
+
+```
+调用 gh_login，client_id 填 <你的 Client ID>
+```
+
+返回 8 位验证码与授权链接，在浏览器输入验证码完成授权，连接器后台轮询并保存 token；之后 `client_id` 会记在 `config.json` 里，不用重复传。注意设备流 token 若属于「会过期」类型（约 8 小时），只有拿到 `refresh_token` 才能自动续期（GitHub App 续期还需 `GITHUB_CLIENT_SECRET`）；频繁被要求重登时改用免配置 OAuth 或 PAT。用 `gh_status` 可查看 `refreshable` 与 `access_token_expires_at`。
+
+### 5. 环境变量 Token（CI / 多客户端推荐）
+
+在 MCP 配置的 `env` 里设置 `GITHUB_TOKEN`（或 `GH_TOKEN` / `GITHUB_PERSONAL_ACCESS_TOKEN`），启动即生效：不需要任何登录工具、不读本机登录文件，也不会因登录文件失效而掉线。优先级最高，覆盖 `auth.json`。
+
+### 查看与退出
+
+- `gh_status`：登录状态、账号、登录方式（`oauth-proxy` / `oauth` / `device` / `pat` / `env`）、授权范围、token 是否有效、是否可自动续期、进行中的登录流程。
+- `gh_logout`：删除本机保存的凭证。如需彻底注销，再到 GitHub → Settings → Applications 撤销该 OAuth App 的授权。
+
+## 工具一览
+
+共 92 个工具，按工具集（toolset）分类。「类型」为只读 / 写标记：只读模式（`GITHUB_READ_ONLY=1`）下只暴露只读工具。每个工具的完整参数见其 `inputSchema`（客户端 `tools/list` 可见）。
+
+### 账户与登录（`context`，5 个）
+
+| 工具 | 类型 | 用途 |
+| --- | --- | --- |
+| `gh_login` | 写 | GitHub 设备流登录（只需一次） |
+| `gh_login_oauth` | 写 | GitHub OAuth 授权码登录（Qoder 式体验）：打开浏览器点一下授权即可，免配置——默认走内置 Client ID + OAut… |
+| `gh_login_pat` | 写 | 使用 GitHub Personal Access Token（PAT）直接登录，长期有效，不会像设备流 token 那样每约 8 小时过期… |
+| `gh_status` | 只读 | 检查 GitHub 登录状态：当前账号、登录方式（设备流/PAT）、授权范围、token 是否有效、是否可自动续期，以及是否有进行中的设备流… |
+| `gh_logout` | 写 | 退出登录：删除本机保存的 GitHub 凭证 |
+
+### 通用透传（`core`，2 个）
+
+| 工具 | 类型 | 用途 |
+| --- | --- | --- |
+| `gh_api` | 写 | 万能 GitHub REST API 调用 |
+| `gh_graphql` | 写 | 执行 GitHub GraphQL 查询（v4 API），适合一次性获取关联数据、精确字段与分页 |
+
+### 搜索（`search`，1 个）
+
+| 工具 | 类型 | 用途 |
+| --- | --- | --- |
+| `gh_search` | 只读 | 在 GitHub 上搜索 |
+
+### 仓库与代码（`repos`，20 个）
+
+| 工具 | 类型 | 用途 |
+| --- | --- | --- |
+| `gh_repo_get` | 只读 | 获取单个仓库的详细信息 |
+| `gh_repo_list` | 只读 | 列出仓库：不填 owner 时列出当前登录用户的仓库；填 owner 时列出该用户/组织的公开仓库 |
+| `gh_repo_create` | 写 | 创建仓库 |
+| `gh_repo_update` | 写 | 更新仓库设置（描述、可见性、归档、默认分支、功能开关、topics 等） |
+| `gh_repo_delete` | 写 | 删除仓库（需要 delete_repo 权限，操作不可恢复） |
+| `gh_repo_contents` | 只读 | 读取仓库目录或文件 |
+| `gh_repo_write_file` | 写 | 创建或更新仓库中的文件（提交到指定分支） |
+| `gh_repo_delete_file` | 写 | 删除仓库中的文件（必须提供文件当前 sha） |
+| `gh_branch_list` | 只读 | 列出仓库分支 |
+| `gh_branch_create` | 写 | 基于已有分支/提交创建新分支 |
+| `gh_push_files` | 写 | 一次性批量提交多个文件到同一分支（等效于一次 git push 的原子提交，可整库写入/更新/删除） |
+| `gh_push_dir` | 写 | 把本地目录递归读取后一次性整库推送到仓库分支（等效于整库 git push） |
+| `gh_commit_list` | 只读 | 列出仓库提交记录（可按分支/SHA、文件路径过滤） |
+| `gh_branch_delete` | 写 | 删除分支（常用于合并后清理特性分支）；默认分支或受保护分支会删除失败 |
+| `gh_repo_topics` | 只读 | 获取仓库的 topics 列表 |
+| `gh_repo_topics_set` | 写 | 设置仓库的 topics（全量替换） |
+| `gh_repo_collaborators` | 只读 | 列出仓库协作者及其权限 |
+| `gh_repo_collaborator_set` | 写 | 添加或更新仓库协作者权限（pull/triage/push/maintain/admin） |
+| `gh_repo_collaborator_remove` | 写 | 移除仓库协作者 |
+| `gh_branch_protection` | 只读 | 查询分支保护规则；未保护时返回 protected=false |
+
+### Issue（`issues`，8 个）
+
+| 工具 | 类型 | 用途 |
+| --- | --- | --- |
+| `gh_issue_list` | 只读 | 列出仓库 Issue（可过滤状态、标签、负责人、创建者、里程碑等） |
+| `gh_issue_get` | 只读 | 获取单个 Issue 详情 |
+| `gh_issue_create` | 写 | 创建 Issue |
+| `gh_issue_update` | 写 | 更新 Issue（标题、正文、状态、标签、负责人、里程碑等） |
+| `gh_issue_comment` | 写 | 给 Issue 或 PR 添加评论（GitHub 上 PR 的普通评论也走此接口） |
+| `gh_issue_lock` | 写 | 锁定 Issue 的讨论（可指定原因） |
+| `gh_issue_unlock` | 写 | 解除 Issue 讨论锁定 |
+| `gh_issue_transfer` | 写 | 把 Issue 转移到另一个仓库（当前用户需对目标仓库有写权限） |
+
+### Pull Request（`pull_requests`，16 个）
+
+| 工具 | 类型 | 用途 |
+| --- | --- | --- |
+| `gh_pr_list` | 只读 | 列出 Pull Request |
+| `gh_pr_get` | 只读 | 获取 Pull Request 详情，可选附带变更文件列表与提交列表 |
+| `gh_pr_create` | 写 | 创建 Pull Request |
+| `gh_pr_update` | 写 | 更新 Pull Request（标题、正文、状态、目标分支等） |
+| `gh_pr_merge` | 写 | 合并 Pull Request（支持 merge / squash / rebase） |
+| `gh_pr_review` | 写 | 提交 Pull Request 审查（批准 / 请求修改 / 评论），可附加行内评论 |
+| `gh_pr_diff` | 只读 | 查看 Pull Request 的变更：逐文件 patch（默认）或完整统一 diff，适合代码审查 |
+| `gh_pr_comments` | 只读 | 读取 PR 的讨论：普通评论、行内审查评论与审查结论 |
+| `gh_pr_checks` | 只读 | 查看某个提交或 PR 的 CI 检查状态（check runs + commit status 汇总） |
+| `gh_pr_request_reviewers` | 写 | 请求或移除 PR 审查人（用户/团队） |
+| `gh_pr_update_branch` | 写 | 把 PR 分支更新到最新 base（等价于“Update branch”按钮） |
+| `gh_pr_set_draft` | 写 | 把 PR 转为草稿（draft=true）或标记为可正式审查（draft=false） |
+| `gh_pr_auto_merge` | 写 | 开启或关闭 PR 自动合并（条件满足后自动合并） |
+| `gh_pr_review_threads` | 只读 | 列出 PR 的审查线程（含是否已解决与评论内容） |
+| `gh_pr_resolve_thread` | 写 | 解决或重新打开一条 PR 审查线程 |
+| `gh_pr_review_reply` | 写 | 回复某条 PR 行内审查评论 |
+
+### Actions / CI（`actions`，12 个）
+
+| 工具 | 类型 | 用途 |
+| --- | --- | --- |
+| `gh_actions_runs` | 只读 | 列出仓库的 Actions 工作流运行记录（可按工作流、分支、状态、事件、触发者过滤） |
+| `gh_actions_run` | 只读 | 获取单次 Actions 运行的详情，可选择附带各作业（job）的执行情况 |
+| `gh_actions_logs` | 只读 | 获取 Actions 日志文本 |
+| `gh_actions_dispatch` | 写 | 手动触发 workflow_dispatch 类型的工作流 |
+| `gh_actions_cancel` | 写 | 取消一次正在进行的 Actions 运行 |
+| `gh_actions_rerun` | 写 | 重新运行一次 Actions 工作流（可只重跑失败的作业） |
+| `gh_actions_jobs` | 只读 | 列出某次 Actions 运行的作业（job）明细，含步骤结果，便于定位失败原因 |
+| `gh_actions_artifacts` | 只读 | 列出构建产物（artifact）：提供 run_id 时列出该次运行，否则列出仓库全部 |
+| `gh_commit_status_create` | 写 | 为某个 commit 上报提交状态（外部 CI 常用） |
+| `gh_actions_artifact_download` | 只读 | 下载 Actions 构建产物（zip）到本地文件 |
+| `gh_actions_workflows` | 只读 | 列出仓库的 Actions 工作流 |
+| `gh_actions_workflow_toggle` | 写 | 启用或禁用 Actions 工作流 |
+
+### Release（`releases`，6 个）
+
+| 工具 | 类型 | 用途 |
+| --- | --- | --- |
+| `gh_release_list` | 只读 | 列出仓库的 Release |
+| `gh_release_create` | 写 | 创建 Release（可自动生成发布说明） |
+| `gh_release_update` | 写 | 更新 Release（名称、说明、草稿/预发布状态、tag 等） |
+| `gh_release_delete` | 写 | 删除 Release（不删除对应 tag） |
+| `gh_release_upload_asset` | 写 | 上传本地文件作为 Release 资产（支持任意二进制，如 zip/jar/安装包） |
+| `gh_release_download_asset` | 只读 | 下载 Release 资产到本地文件 |
+
+### Tag（`tags`，2 个）
+
+| 工具 | 类型 | 用途 |
+| --- | --- | --- |
+| `gh_tag_list` | 只读 | 列出仓库的 Tag |
+| `gh_tag_create` | 写 | 创建 Tag（轻量或附注标签） |
+
+### Label（`labels`，2 个）
+
+| 工具 | 类型 | 用途 |
+| --- | --- | --- |
+| `gh_label_list` | 只读 | 列出仓库的标签（label） |
+| `gh_label_write` | 写 | 创建、更新或删除仓库标签 |
+
+### Gist（`gists`，2 个）
+
+| 工具 | 类型 | 用途 |
+| --- | --- | --- |
+| `gh_gist_create` | 写 | 创建 Gist |
+| `gh_gist_list` | 只读 | 列出 Gist：默认列出自己的；指定 username 时列出该用户的公开 Gist |
+
+### 组织（`orgs`，2 个）
+
+| 工具 | 类型 | 用途 |
+| --- | --- | --- |
+| `gh_org_repos` | 只读 | 列出组织下的仓库 |
+| `gh_org_members` | 只读 | 列出组织成员 |
+
+### 用户（`users`，1 个）
+
+| 工具 | 类型 | 用途 |
+| --- | --- | --- |
+| `gh_user_get` | 只读 | 获取用户资料：不填 username 返回当前登录用户，填了返回指定用户 |
+
+### 通知（`notifications`，1 个）
+
+| 工具 | 类型 | 用途 |
+| --- | --- | --- |
+| `gh_notifications` | 只读 | 列出当前登录用户的通知 |
+
+### Projects (v2)（`projects`，2 个）
+
+| 工具 | 类型 | 用途 |
+| --- | --- | --- |
+| `gh_project_list` | 只读 | 列出用户或组织的 GitHub Projects (v2) |
+| `gh_project_items` | 只读 | 列出某个 GitHub Project (v2) 的条目 |
+
+### Discussions（`discussions`，4 个）
+
+| 工具 | 类型 | 用途 |
+| --- | --- | --- |
+| `gh_discussion_list` | 只读 | 列出仓库的 Discussions（讨论） |
+| `gh_discussion_get` | 只读 | 获取单个 Discussion 的详情，含最近评论 |
+| `gh_discussion_comment` | 写 | 为 Discussion 添加评论 |
+| `gh_discussion_answer` | 写 | 把某条 Discussion 评论标记为答案，或取消答案 |
+
+### Dependabot（`dependabot`，2 个）
+
+| 工具 | 类型 | 用途 |
+| --- | --- | --- |
+| `gh_dependabot_alerts` | 只读 | 列出仓库的 Dependabot 依赖漏洞告警 |
+| `gh_dependabot_alert` | 只读 | 获取单个 Dependabot 告警详情 |
+
+### Code Scanning（`code_security`，1 个）
+
+| 工具 | 类型 | 用途 |
+| --- | --- | --- |
+| `gh_code_scanning_alerts` | 只读 | 列出仓库的 Code Scanning（代码扫描）告警 |
+
+### Secret Scanning（`secret_protection`，1 个）
+
+| 工具 | 类型 | 用途 |
+| --- | --- | --- |
+| `gh_secret_scanning_alerts` | 只读 | 列出仓库的 Secret Scanning（密钥扫描）告警 |
+
+### 本地 Git（`git`，2 个）
+
+| 工具 | 类型 | 用途 |
+| --- | --- | --- |
+| `gh_git_status` | 只读 | 查看本地 git 仓库状态：当前分支、远端地址、是否有未提交改动、领先/落后上游的提交数 |
+| `gh_git_push` | 写 | 在本地 git 仓库真正执行 git push |
+
+## 配置参考
+
+### 数据目录与文件
+
+默认数据目录：`~/.codearts/mcp/github-connector/`（Windows 为 `%USERPROFILE%\.codearts\mcp\github-connector\`），可用环境变量 `CODEARTS_GITHUB_CONNECTOR_DIR` 改到别处。
+
+| 文件 | 说明 |
+| --- | --- |
+| `config.json` | 非凭证配置（见下表），权限 `0600` |
+| `auth.json` | AES-256-GCM 加密后的凭证（token / refresh_token 等），无明文，权限 `0600` |
+| `auth.salt` | 本机随机盐（32 字节），参与密钥派生，权限 `0600` |
+| `askpass.cmd` / `askpass.sh` | `gh_git_push` 用的必然失败 askpass 脚本，防凭据弹窗 |
+
+换机器或换用户后，旧 `auth.json` 因密钥绑定机器名 + 用户名而无法解密，删除后重新登录即可。
+
+### config.json 字段
+
+登录工具会自动写入/更新这些字段，一般不用手改：
+
+| 字段 | 说明 |
+| --- | --- |
+| `client_id` | 自备 OAuth App 的 Client ID |
+| `client_secret` | 自备 OAuth App 的 Client Secret（直连登录与续期用；本机文件，权限 `0600`） |
+| `scopes` | 上次登录用的授权范围 |
+| `host` | 默认 GitHub 主机，默认 `github.com`；Enterprise 填企业域名 |
+| `oauth_proxy_url` | 覆盖免配置代理的回调地址（自建 Worker 时用），默认 `https://github-mcp-connector-oauth.shenliuyu18.workers.dev/callback` |
+
+### 环境变量
+
+写在 MCP 配置的 `env` 里即可。全部可选，不设则用默认值。
+
+**登录与主机**
+
+| 变量 | 说明 | 默认 |
+| --- | --- | --- |
+| `GITHUB_TOKEN` / `GH_TOKEN` / `GITHUB_PERSONAL_ACCESS_TOKEN` | 直接用 token 登录，优先级最高，覆盖本机登录文件 | — |
+| `GITHUB_CLIENT_ID` | 自备 OAuth App 的 Client ID | 内置 `Ov23liI1QOeuszYJWO12`（仅代理模式） |
+| `GITHUB_CLIENT_SECRET` | 自备 OAuth App 的 Client Secret；设置后 `gh_login_oauth` 改走直连 | — |
+| `GITHUB_OAUTH_PROXY_URL` | 覆盖免配置代理回调地址（自建 Worker） | 维护者部署的 Worker 地址 |
+| `GITHUB_HOST` | 默认 GitHub 主机（Enterprise 域名） | `github.com` |
+| `CODEARTS_GITHUB_CONNECTOR_DIR` | 数据目录 | `~/.codearts/mcp/github-connector` |
+
+**工具集与安全开关**
+
+| 变量 | 说明 | 示例 |
+| --- | --- | --- |
+| `GITHUB_TOOLSETS` | 只启用指定工具集（逗号分隔）；留空 = 全部。可用值见[工具一览](#工具一览)各分类标题 | `repos,issues,pull_requests` |
+| `GITHUB_EXCLUDE_TOOLS` | 排除指定工具（优先级最高） | `gh_repo_delete,gh_pr_merge` |
+| `GITHUB_READ_ONLY` | `1`/`true`/`yes`/`on` 时只暴露只读工具，写工具直接禁用 | `1` |
+| `GITHUB_LOCKDOWN` | `1` 等真值时开启 Lockdown：公开仓库中，无 push 权限作者的内容文本被占位过滤（best-effort，防提示注入；私有仓库不受影响） | `1` |
+
+示例（只读 + 精简工具集）：
+
+```json
+{
+  "mcpServers": {
+    "github": {
+      "command": "node",
+      "args": ["/absolute/path/to/github-mcp-connector/index.js"],
+      "env": { "GITHUB_READ_ONLY": "1", "GITHUB_TOOLSETS": "repos,issues,pull_requests" }
+    }
+  }
+}
+```
+
+**传输与服务端**
+
+| 变量 | 说明 | 默认 |
+| --- | --- | --- |
+| `GITHUB_MCP_TRANSPORT` | `stdio` / `http` / `both` | `stdio`（仅 stdio） |
+| `GITHUB_MCP_HTTP_HOST` | HTTP 监听地址 | `127.0.0.1` |
+| `GITHUB_MCP_HTTP_PORT` | HTTP 端口；设置后即使未指定 transport 也启用 HTTP | `8788` |
+| `GITHUB_MCP_HTTP_TOKEN` | 设置后 HTTP 请求需带 `Authorization: Bearer <token>` | — |
+| `GITHUB_MCP_SERVER_NAME` / `GITHUB_MCP_SERVER_TITLE` | 自定义 `serverInfo.name` / `title` | `codearts-github-connector` / `GitHub` |
+| `GITHUB_STRUCTURED_CONTENT` | `0`/`false`/`no`/`off` 时只返回文本、不返回 `structuredContent`（兼容严格客户端） | 开启 |
+
+**网络与下载**
+
+| 变量 | 说明 | 默认 |
+| --- | --- | --- |
+| `GITHUB_REQUEST_TIMEOUT_MS` | REST 请求超时（毫秒） | `30000` |
+| `GITHUB_DOWNLOAD_MIRROR` | 大文件下载镜像前缀（如 `https://gh-proxy.com/`）；Release 资产优先走镜像 | — |
+| `GITHUB_DOWNLOAD_PROXY` | 下载用 HTTP(S) 代理（如 `http://127.0.0.1:7890`）；不设回退 `HTTPS_PROXY` / `HTTP_PROXY` | — |
+| `GITHUB_DOWNLOAD_CHUNK_BYTES` | 下载分块大小（字节）；遇网关敏感会自动缩小 | `524288`（512 KB） |
+| `GITHUB_DOWNLOAD_IDLE_TIMEOUT_MS` | 下载空闲超时（长时间无数据才中断，非总时长） | `120000` |
+| `GITHUB_RESOLVE` | DNS 覆盖，绕过 hosts 劫持/本地反代：`1`/`auto` 用真实 DNS 解析 GitHub 域名；或写显式映射 `api.github.com=20.205.243.168,github.com=...` | 关闭 |
+
+**端点覆盖（一般仅测试 / 特殊部署）**
+
+| 变量 | 说明 |
+| --- | --- |
+| `GITHUB_API_BASE` | 覆盖 REST API 基础地址 |
+| `GITHUB_OAUTH_BASE` | 覆盖 OAuth / 设备流端点基础地址 |
+| `GITHUB_GRAPHQL_URL` | 覆盖 GraphQL 端点 |
+
+## 本地 Git 推送
+
+`gh_git_status` 查看本地仓库状态（分支、远端、未提交改动、领先/落后上游提交数）；`gh_git_push` 在本地仓库真正执行 `git push`（参数：`repo_dir` 必填，`remote` 默认 `origin`，`branch` 默认当前分支，`remote_branch`，`set_upstream`，`force_with_lease`——不提供裸 force，`dry_run`，`timeout_seconds` 默认 120、最大 600）。
+
+凭据按以下优先级静默选用，全程非交互：
+
+1. **连接器登录 token**：远端为 http/https 且 host 与连接器配置的 GitHub 主机一致时，用已登录的 token（免配置 OAuth / PAT / 环境变量 token 均可）经 `http.extraheader` 以环境变量注入认证，不出现在命令行参数里。也就是说登录过连接器，push 不需要本机再存一份 git 凭据。
+2. **本机 git 凭据**：连接器无可用 token 时，用 `git credential fill` 静默读取 credential helper 已保存的凭据。
+3. **SSH agent**：远端为 SSH 地址时走本机 ssh-agent / key。
+
+注意这是**选用顺序**，不是失败重试：选中的凭据若已失效，push 会直接认证失败，不会自动改用下一级；SSH 也只对 SSH 远端生效。
+
+非交互保证：`GIT_TERMINAL_PROMPT=0`、`GCM_INTERACTIVE=never`、`GIT_ASKPASS` 指向必然失败的脚本、SSH `BatchMode=yes`——**绝不会弹出凭据选择框**，无可用凭据时立即失败并返回提示，不会挂起等待输入。返回结果含 `credential_source`（`connector-token` / `git-credential` / `null`）与 `auth_mode`，方便确认实际用了哪级凭据。
+
+## 安全与隐私
+
+- **凭证只在本机**：token 以 AES-256-GCM 加密保存在数据目录（密钥由机器名 + 用户名 + 本机随机盐经 scrypt 派生），文件权限 `0600`、目录 `0700`。自备 `client_secret` 若写入 `config.json` 同样是 `0600` 本机文件。
+- **免配置登录的取舍**：默认代理模式下，token 会在换取瞬间经过维护者的 Cloudflare Worker 转交一次。Worker 代码在本仓库 [`worker/`](worker/) 开源可审计，设计上 token 不落盘、不写 KV/数据库、不打日志（`observability` 与 `invocation_logs` 均关闭，代码禁止打印 token/code/secret）、不出现在 URL 中（表单 POST 交回本机）、错误页不回显细节。介意的用户请改用自备直连、PAT、设备流或环境变量 token——这些方式完全不经过代理。
+- **写操作是真的**：合并 PR、改文件、删仓库等会真实作用于 GitHub，执行前请确认目标。删仓库需授权范围含 `delete_repo`，默认未开启。
+- **本机文件读写**：`gh_push_dir` 会递归读取指定本地目录并上传（默认忽略 `.git`/`node_modules`/`dist` 等、跳过二进制与超大文件），建议先 `dry_run: true` 预览；`gh_release_upload_asset` / `gh_release_download_asset` / `gh_actions_artifact_download` 会读写本机文件，请确认路径。
+- **签名提交**：GitHub API 无法代替用户生成 GPG/SSH 签名提交；需要签名时请本地签名后用 `gh_git_push` 推送。
+- **最小权限建议**：不放心全量工具时，用 `GITHUB_READ_ONLY=1`、`GITHUB_TOOLSETS`、`GITHUB_EXCLUDE_TOOLS` 收窄暴露面；公开仓库内容场景可开 `GITHUB_LOCKDOWN=1` 降低提示注入风险（best-effort，非权限边界）。
+- **HTTP 传输**：默认只监听回环地址；对外监听务必配置 `GITHUB_MCP_HTTP_TOKEN`。
+
+## Worker 代理说明与自部署
+
+免配置登录靠一个 Cloudflare Worker 持有 OAuth App 的 client_secret：
+
+```
+连接器 gh_login_oauth
+  → 打开 GitHub 授权页（redirect_uri = Worker 的 /callback，state 随机生成）
+  → 用户授权，GitHub 回调 Worker /callback?code=...&state=...
+  → Worker 用 client_secret 向 GitHub 换 token
+  → 返回自动提交表单，POST 把 token+state 交回 127.0.0.1:8787/callback
+  → 连接器校验 state 后 AES-256-GCM 加密保存 token
+```
+
+当前维护者部署的地址：`https://github-mcp-connector-oauth.shenliuyu18.workers.dev`（回调路径 `/callback`，续期路径 `/refresh`）。
+
+想自己部署一份（用自己的 OAuth App + 自己的 Cloudflare 账号，免费版额度足够）：见 [`worker/README.md`](worker/README.md)。部署后把连接器指向你的 Worker：设置环境变量 `GITHUB_OAUTH_PROXY_URL=https://<你的 Worker 地址>/callback`，或在 `config.json` 写 `oauth_proxy_url`；同时把你 OAuth App 的 Authorization callback URL 改为该地址。注意 OAuth App 只有一个 callback URL：改成 Worker 地址后，直连流程需另建一个 callback 填 `http://127.0.0.1:8787/callback` 的 OAuth App。
 
 ## 开发与测试
 
-```powershell
-cd <ABS_PATH>/github-connector
+零依赖，克隆后直接跑测试（全部使用本地 mock，不访问真实 GitHub）：
+
+```bash
 npm test
 ```
 
-`test/e2e.js` 会启动本地 mock GitHub，验证 MCP 握手、设备流/PAT 登录、注解、structuredContent、Resources/Prompts、加密落盘、REST/GraphQL 与错误透传；`test/refresh.js` 覆盖令牌续期与 PAT 校验；`test/lockdown.js` 覆盖内容过滤；`test/modes.js` 覆盖工具集/只读/排除过滤。六套共 70 项断言（另含 HTTP/SSE 9 项）；`test/scenario-dev.js` 另有 38 步真实开发闭环审计。
+依次运行 `test/` 下八套测试：`e2e.js`（MCP 握手、登录、注解、structuredContent、Resources/Prompts、加密落盘、REST/GraphQL）、`refresh.js`（令牌续期与 PAT 校验）、`lockdown.js`（内容过滤）、`modes.js`（工具集/只读/排除过滤）、`git-push.js`（本地推送与凭据）、`http.js`（HTTP/SSE 传输）、`scenario-dev.js`（开发闭环场景）、`oauth-proxy.js`（免配置代理登录与 Worker 回调）。
 
-## 故障排查
+目录结构：
+
+```
+index.js            入口：MCP 协议分发 + stdio / HTTP·SSE 传输
+lib/config.js       数据目录、配置、主机与端点、内置 Client ID 与代理地址
+lib/auth.js         五种登录、凭证加密存取、自动续期
+lib/api.js          GitHub REST / GraphQL 请求
+lib/tools/          92 个工具定义（按领域分文件）与工具集注册表
+lib/download.js     大文件下载（镜像/代理/分块）
+lib/lockdown.js     Lockdown 内容过滤
+lib/prompts.js      MCP Prompts 模板
+lib/resolve.js      GITHUB_RESOLVE 的 DNS 覆盖
+worker/             OAuth 代理 Worker（Cloudflare，独立部署）
+test/               测试套件
+```
+
+## 常见问题
 
 | 现象 | 处理 |
-|------|------|
-| `device_flow_disabled` | 在 OAuth App 设置页勾选 Enable Device Flow |
-| 隔几小时就要重登 | 设备流 token 过期且拿不到 refresh_token；改用 `gh_login_pat` 填长效 PAT，或用 `gh_status` 查看 `refreshable` |
-| `尚未登录 GitHub` | 先调用 `gh_login` |
-| 401 / 403 | 令牌失效或 scope 不足，重新 `gh_login` 或在 `scopes` 增加权限 |
-| 网络超时 | 检查代理；企业版请设置 `host` |
-| 令牌解密失败 | 更换机器或用户后旧 `auth.json` 无法解密，删除后重新登录 |
+| --- | --- |
+| 调用工具报「尚未登录 GitHub」 | 先调用 `gh_login_oauth`（免配置）或任一登录工具；或设置 `GITHUB_TOKEN` 环境变量 |
+| 免配置登录浏览器没打开 | 工具返回的 `auth_url` 手动打开即可；或检查 `open_browser` 参数 |
+| 免配置登录授权后没反应 | 确认本机 `127.0.0.1:8787` 未被占用（可用 `port` 参数换端口）；授权流程 10 分钟超时，超时后重新调用 |
+| 本地 config 里留有旧 `client_secret` 导致直连失败 | 删掉 `config.json` 里的 `client_secret`（及自备 `client_id`），即恢复免配置代理；或传 `use_proxy: true` 强制代理 |
+| `device_flow_disabled` | 设备流需在 OAuth App 设置页勾选 Enable Device Flow |
+| 隔几小时就要重登 | 设备流 token 过期且无 `refresh_token`；改用免配置 OAuth 或长效 PAT；用 `gh_status` 看 `refreshable` |
+| 401 / 403 | token 失效或 scope 不足；重新登录，或登录时在 `scopes` 里补权限（如删仓库需 `delete_repo`） |
+| `gh_git_push` 认证失败 | 先确认连接器已登录（`gh_status`）；凭据是选用顺序不自动重试，失效的连接器 token 需重新登录；SSH 远端确认 ssh-agent 已加载 key |
+| 令牌解密失败 / 换了机器 | 旧 `auth.json` 与机器绑定无法解密，删除数据目录后重新登录 |
+| 网络超时 / 下载慢 | 检查代理；大文件可设 `GITHUB_DOWNLOAD_MIRROR` 镜像或 `GITHUB_DOWNLOAD_PROXY`；hosts 被劫持时设 `GITHUB_RESOLVE=1` |
+| 企业版连不上 | 设置 `GITHUB_HOST=<企业域名>` 或工具参数 `host`；免配置代理仅适用于 github.com，企业版请用自备直连 / PAT / 设备流 |
+| 客户端报 structuredContent 校验错误 | 设置 `GITHUB_STRUCTURED_CONTENT=0` 退回纯文本结果 |
+
+## License
+
+MIT，见 [LICENSE](./LICENSE)。
