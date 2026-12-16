@@ -517,6 +517,7 @@ test/               测试套件
 | 本地 config 里留有旧 `client_secret` 导致直连失败 | 删掉 `config.json` 里的 `client_secret`（及自备 `client_id`），即恢复免配置代理；或传 `use_proxy: true` 强制代理 |
 | `device_flow_disabled` | 设备流需在 OAuth App 设置页勾选 Enable Device Flow |
 | 隔几小时就要重登 | 设备流 token 过期且无 `refresh_token`；改用免配置 OAuth 或长效 PAT；用 `gh_status` 看 `refreshable` |
+| 免配置登录后 `refreshable=false` | 旧授权被复用时 GitHub 不再下发 `refresh_token`；到 GitHub「Settings → Applications → Authorized OAuth Apps」撤销该应用后重新授权，全新 grant 才会带 `refresh_token`（约 6 个月有效，之后自动无感续期） |
 | 401 / 403 | token 失效或 scope 不足；重新登录，或登录时在 `scopes` 里补权限（如删仓库需 `delete_repo`） |
 | `gh_git_push` 认证失败 | 先确认连接器已登录（`gh_status`）；凭据是选用顺序不自动重试，失效的连接器 token 需重新登录；SSH 远端确认 ssh-agent 已加载 key |
 | 令牌解密失败 / 换了机器 | 旧 `auth.json` 与机器绑定无法解密，删除数据目录后重新登录 |
