@@ -436,6 +436,15 @@ async function main() {
     assert.strictEqual(repoDelete.annotations.readOnlyHint, false);
     assert.strictEqual(repoDelete.annotations.destructiveHint, true);
     assert.strictEqual(repoDelete.annotations.openWorldHint, true);
+    // 四个 hint 必须齐全且为布尔（OpenAI 目录等宿主的要求）
+    for (const t of toolDefs) {
+      for (const k of ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint']) {
+        assert.strictEqual(typeof t.annotations[k], 'boolean', `${t.name} 缺 ${k}`);
+      }
+      if (t.annotations.readOnlyHint) assert.strictEqual(t.annotations.idempotentHint, true, `${t.name} 只读应幂等`);
+    }
+    assert.strictEqual(toolDefs.find((t) => t.name === 'gh_issue_create').annotations.idempotentHint, false);
+    assert.strictEqual(toolDefs.find((t) => t.name === 'gh_issue_lock').annotations.idempotentHint, true);
   });
 
   const tpl = await client.request('resources/templates/list', {});
