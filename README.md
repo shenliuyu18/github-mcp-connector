@@ -1,5 +1,7 @@
 # GitHub MCP 连接器
 
+[![M8ven Score](https://m8ven.ai/badge/mcp/shenliuyu18/github-mcp-connector)](https://m8ven.ai/mcp/shenliuyu18/github-mcp-connector?s=readme)
+
 一个零第三方依赖的 GitHub MCP（Model Context Protocol）服务器：只需本机 Node.js ≥ 18，浏览器里点一下授权即可登录，之后长期免登录地让 AI 助手调用 GitHub 全功能——92 个语义化工具覆盖仓库、Issue、PR、Actions、Release、Projects、Discussions、安全告警与本地 `git push`，另有万能 REST / GraphQL 透传兜底。
 
 ## 特性
