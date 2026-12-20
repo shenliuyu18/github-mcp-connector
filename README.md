@@ -1,30 +1,45 @@
 # GitHub MCP 连接器
 
 [![M8ven Score](https://m8ven.ai/badge/mcp/shenliuyu18/github-mcp-connector)](https://m8ven.ai/mcp/shenliuyu18/github-mcp-connector?s=readme)
+[![CI](https://github.com/shenliuyu18/github-mcp-connector/actions/workflows/ci.yml/badge.svg)](https://github.com/shenliuyu18/github-mcp-connector/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-一个零第三方依赖的 GitHub MCP（Model Context Protocol）服务器：只需本机 Node.js ≥ 18，浏览器里点一下授权即可登录，之后长期免登录地让 AI 助手调用 GitHub 全功能——92 个语义化工具覆盖仓库、Issue、PR、Actions、Release、Projects、Discussions、安全告警与本地 `git push`，另有万能 REST / GraphQL 透传兜底。
+**零第三方依赖的 GitHub MCP（Model Context Protocol）服务器**：只需本机 Node.js ≥ 18，浏览器里点一下授权即可免配置登录，之后长期免登录地让 AI 助手调用 GitHub 全功能——92 个语义化工具覆盖仓库、Issue、PR、Actions、Release、Projects、Discussions、安全告警与本地 `git push`，另有万能 REST / GraphQL 透传兜底。当前版本 v1.0.0。
+
+- [特性](#特性)
+- [快速开始](#快速开始)
+- [使用说明](#使用说明)
+- [工具一览](#工具一览)
+- [配置](#配置)
+- [安全与隐私](#安全与隐私)
+- [开发与测试](#开发与测试)
+- [项目结构](#项目结构)
+- [常见问题](#常见问题)
+- [许可证](#许可证)
 
 ## 特性
 
-- **免配置登录（默认）**：调用 `gh_login_oauth`，浏览器打开 GitHub 授权页，点一下「Authorize」就完成——不需要自己创建 OAuth App、不需要填 client ID / secret。原理见[登录方式](#登录方式)与[Worker 代理](#worker-代理说明与自部署)。
-- **登录方式齐全**：免配置 OAuth 代理、自备 client_id/secret 直连、PAT、设备流、环境变量 token 五种，按需选用；带 `refresh_token` 时过期自动静默续期。
-- **令牌加密落盘**：token 以 AES-256-GCM 加密保存在本机数据目录，密钥由机器名 + 用户名 + 本机随机盐经 scrypt 派生，`auth.json` 里没有明文。
-- **92 个工具 + 万能透传**：语义化工具之外，`gh_api` 可调用任意 REST 接口、`gh_graphql` 可执行任意 GraphQL 查询，GitHub 出新接口不用等连接器升级。
-- **双传输**：默认 stdio；也可开 Streamable HTTP / Legacy SSE（`POST /mcp`、`GET /sse`），接入只支持 URL 的客户端。
+- **免配置登录（默认）**：调用 `gh_login_oauth`，浏览器打开 GitHub 授权页，点一下「Authorize」就完成——不需要自己创建 OAuth App、不需要填 client ID / secret。原理见[登录方式](#登录方式)与[Worker 代理与自部署](#worker-代理与自部署)。
+- **五种登录方式**：免配置 OAuth 代理、自备 client_id/secret 直连、PAT、设备流、环境变量 token，按需选用；带 `refresh_token` 时过期自动静默续期（约 6 个月有效）。
+- **92 个工具 + 万能透传**：语义化工具之外，`gh_api` 可调用任意 REST 接口、`gh_graphql` 可执行任意 GraphQL 查询，GitHub 出新接口不用等连接器升级。其中 41 个只读、51 个写工具。
+- **双传输**：默认 stdio；也可开 Streamable HTTP / Legacy SSE（`POST /mcp`、`GET /sse`），接入只支持 URL 的客户端。HTTP 模式强制 Bearer token。
 - **安全开关**：工具集过滤（`GITHUB_TOOLSETS`）、排除指定工具（`GITHUB_EXCLUDE_TOOLS`）、只读模式（`GITHUB_READ_ONLY`）、Lockdown 内容过滤（`GITHUB_LOCKDOWN`，防公开仓库提示注入）。
-- **对齐官方 MCP 能力**：工具带 `readOnlyHint` / `destructiveHint` / `openWorldHint` 注解；`tools/call` 同时返回文本与 `structuredContent`；提供 Resources（`github-file://{owner}/{repo}/{path}`）与 Prompts（`summarize_pr`、`review_pr`、`triage_issue`）。
-- **本地 git 推送**：`gh_git_push` 在本机仓库真正执行 `git push`，全程非交互、绝不弹凭据框。
-- **GitHub Enterprise**：环境变量 `GITHUB_HOST`（或 `config.json` 的 `host`）指定企业域名即可；工具参数 `host` 与配置不一致会被拒绝（防 token 被指向任意服务器）（REST 自动走 `https://<host>/api/v3`，GraphQL 走 `https://<host>/api/graphql`）。
-- **弱网友好**：大文件下载支持镜像、代理、分块与空闲超时；`GITHUB_RESOLVE` 可绕过 hosts 劫持 / 本地反代。
+- **对齐 MCP 规范**：工具四注解齐全（`readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint`）；`tools/call` 同时返回文本与 `structuredContent`；提供 Resources（`github-file://{owner}/{repo}/{path}`）与 Prompts（`summarize_pr`、`review_pr`、`triage_issue`）。
+- **令牌加密落盘**：token 以 AES-256-GCM 加密保存在本机数据目录，密钥由机器名 + 用户名 + 本机随机盐经 scrypt 派生，`auth.json` 里没有明文（加密边界见[安全与隐私](#安全与隐私)）。
+- **本地 git 推送**：`gh_git_push` 在本机仓库真正执行 `git push`，全程非交互、绝不弹凭据框；网络失败时可自动改走 GitHub API 兜底同步。
+- **弱网友好**：本地代理（`github_proxy` / `HTTPS_PROXY`）、Worker 中继（`relay_url`）、大文件下载镜像/分块/空闲超时、`GITHUB_RESOLVE` 绕过 hosts 劫持，专治国内直连 GitHub 不稳定。
+- **GitHub Enterprise**：`GITHUB_HOST`（或 `config.json` 的 `host`）指定企业域名即可；工具参数 `host` 与配置不一致会被拒绝，防 token 被指向任意服务器。
 
 ## 快速开始
 
 ### 1. 获取代码
 
+要求 Node.js ≥ 18，零第三方依赖，无需 `npm install`：
+
 ```bash
 git clone https://github.com/shenliuyu18/github-mcp-connector.git
 cd github-mcp-connector
-node --version   # 需要 >= 18；零依赖，无需 npm install
+node --version   # 需要 >= 18
 ```
 
 ### 2. 接入 MCP 客户端（stdio）
@@ -59,7 +74,7 @@ VS Code（`.vscode/mcp.json`）用 `servers` 键：
 }
 ```
 
-### 3. 登录
+### 3. 登录并验证
 
 在对话里让助手调用：
 
@@ -67,9 +82,15 @@ VS Code（`.vscode/mcp.json`）用 `servers` 键：
 调用 gh_login_oauth 登录 GitHub
 ```
 
-浏览器会自动打开 GitHub 授权页，点授权即可。完成后调用 `gh_status`，看到 `logged_in: true` 即成功。此后所有工具自动携带令牌，无需再次登录。
+浏览器会自动打开 GitHub 授权页，点授权即可。完成后调用 `gh_status`，看到 `logged_in: true` 即成功。此后所有工具自动携带令牌，无需再次登录。试一句：
+
+```
+列出我最近更新的仓库，并看看有没有失败的 Actions 运行
+```
 
 > ⚠️ **默认授权范围较大**：`repo,workflow,gist,read:org,read:user,notifications,user:email`——含私有仓库读写、Actions workflow 修改、gist 与通知。默认未含 `delete_repo`（删仓库需在 `scopes` 追加）。不需要全功能时可在登录时传更小的 `scopes`（如只读场景 `public_repo,read:user`，但部分工具会因权限不足失败）；撤销授权：GitHub → Settings → Applications → Authorized OAuth Apps → 撤销本应用。
+
+> ℹ️ **从旧版本升级**：免配置登录的回调域名已迁至 `oauth.shenliuyu18.ccwu.cc`，旧域名 `oauth.slysly.ccwu.cc` 已于 2026-12-20 解绑停用。旧版本连接器请更新代码后重新登录一次。
 
 ### HTTP / SSE 传输（可选）
 
@@ -98,11 +119,13 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 - 默认只监听 `127.0.0.1:8788`。**HTTP 模式强制 token**：未设置 `GITHUB_MCP_HTTP_TOKEN` 时启动会自动生成随机 token 并打印到 stderr，客户端请求必须带 `Authorization: Bearer <token>`；固定部署请显式设置该变量。回环绑定时还校验 `Host`/`Origin` 为 localhost 白名单，CORS 仅回环来源（防任意网站驱动本地连接器）。跨机器访问需显式设置 `GITHUB_MCP_HTTP_HOST=0.0.0.0` 并务必固定配置 token。
 - `GITHUB_MCP_TRANSPORT` 取值：不设 / `stdio`（默认，仅 stdio）、`http`（仅 HTTP）、`both`（两者同时）。只设置 `GITHUB_MCP_HTTP_PORT` 也会启用 HTTP（与 stdio 并存）。
 
-## 登录方式
+## 使用说明
+
+### 登录方式
 
 五种方式任选其一。环境变量 token 优先级最高，会覆盖本机登录文件；其余方式登录后都把凭证加密保存在本机。
 
-### 1. 免配置 OAuth（默认，推荐）
+#### 1. 免配置 OAuth（默认，推荐）
 
 ```
 调用 gh_login_oauth
@@ -114,7 +137,7 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 - 隐私取舍见[安全与隐私](#安全与隐私)；介意的话用下面任意一种方式，完全不经过代理。
 - 参数：`scopes`（授权范围）、`port`（本地回调端口，默认 8787）、`open_browser`（默认 true）、`use_proxy`（`true` 强制代理、`false` 强制直连、不填自动判断）。
 
-### 2. 自备 client_id / secret 直连
+#### 2. 自备 client_id / secret 直连
 
 在 [GitHub Developer settings](https://github.com/settings/developers) 创建自己的 OAuth App，**Authorization callback URL** 填 `http://127.0.0.1:8787/callback`，然后把 client_id 与 client_secret 提供给连接器（任一方式）：
 
@@ -124,7 +147,7 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 
 检测到自备 secret 时自动改走直连：GitHub 直接回调本机，本地用 secret 换 token，全程不经过代理。注意：只自备 client_id、没有 secret 时仍走免配置代理（除非 `use_proxy: false`，那会因缺 secret 报错）。
 
-### 3. PAT（`gh_login_pat`）
+#### 3. PAT（`gh_login_pat`）
 
 ```
 调用 gh_login_pat，token 填 ghp_xxx（classic）或 github_pat_xxx（fine-grained）
@@ -132,7 +155,7 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 
 连接器先调用 `/user` 校验，再加密保存。classic 可选永不过期，fine-grained 最长 1 年；适合一次配置、长期免登录。请使用最小权限，并避免把 token 提交到仓库。
 
-### 4. 设备流（`gh_login`）
+#### 4. 设备流（`gh_login`）
 
 需要自备 OAuth App 的 Client ID（创建步骤同上，另需在应用详情页勾选 **Enable Device Flow**；设备流不需要 secret）：
 
@@ -142,27 +165,83 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 
 返回 8 位验证码与授权链接，在浏览器输入验证码完成授权，连接器后台轮询并保存 token；之后 `client_id` 会记在 `config.json` 里，不用重复传。注意设备流 token 若属于「会过期」类型（约 8 小时），只有拿到 `refresh_token` 才能自动续期（GitHub App 续期还需 `GITHUB_CLIENT_SECRET`）；频繁被要求重登时改用免配置 OAuth 或 PAT。用 `gh_status` 可查看 `refreshable` 与 `access_token_expires_at`。
 
-### 5. 环境变量 Token（CI / 多客户端推荐）
+#### 5. 环境变量 Token（CI / 多客户端推荐）
 
 在 MCP 配置的 `env` 里设置 `GITHUB_TOKEN`（或 `GH_TOKEN` / `GITHUB_PERSONAL_ACCESS_TOKEN`），启动即生效：不需要任何登录工具、不读本机登录文件，也不会因登录文件失效而掉线。优先级最高，覆盖 `auth.json`。
 
-### 查看与退出
+#### 查看与退出
 
 - `gh_status`：登录状态、账号、登录方式（`oauth-proxy` / `oauth` / `device` / `pat` / `env`）、授权范围、token 是否有效、是否可自动续期、进行中的登录流程。
 - `gh_logout`：删除本机保存的凭证。若环境变量 token（`GITHUB_TOKEN` 等）存在，它优先级最高仍会生效，工具会明确提示，需移除环境变量才算真正退出。如需彻底注销，再到 GitHub → Settings → Applications 撤销该 OAuth App 的授权。
 
+### 常用场景示例
+
+直接用自然语言让助手调用即可，例如：
+
+- 「看一下 shenliuyu18/github-mcp-connector 最近 5 次提交和失败的 CI」
+- 「给这个仓库开一个 Issue，标题……，正文……，打上 bug 标签」
+- 「把当前目录的改动提交并 push 到 origin/main」（走 `gh_git_status` + `gh_git_push`）
+- 「批量把这 3 个文件写进仓库的 docs/ 目录，一次提交」（走 `gh_push_files`）
+- 「用 GraphQL 查我所有仓库的 star 数和最近推送时间」（走 `gh_graphql`）
+
+### 本地 Git 推送
+
+`gh_git_status` 查看本地仓库状态（分支、远端、未提交改动、领先/落后上游提交数）；`gh_git_push` 在本地仓库真正执行 `git push`（参数：`repo_dir` 必填，`remote` 默认 `origin`，`branch` 默认当前分支，`remote_branch`，`set_upstream`，`force_with_lease`——不提供裸 force，`dry_run`，`timeout_seconds` 默认 120、最大 600）。
+
+凭据按以下优先级静默选用，全程非交互：
+
+1. **连接器登录 token**：远端为 http/https 且 host 与连接器配置的 GitHub 主机一致时，用已登录的 token（免配置 OAuth / PAT / 环境变量 token 均可）经 `http.extraheader` 以环境变量注入认证，不出现在命令行参数里。也就是说登录过连接器，push 不需要本机再存一份 git 凭据。
+2. **本机 git 凭据**：连接器无可用 token 时，用 `git credential fill` 静默读取 credential helper 已保存的凭据。
+3. **SSH agent**：远端为 SSH 地址时走本机 ssh-agent / key。
+
+注意这是**选用顺序**，不是失败重试：选中的凭据若已失效，push 会直接认证失败，不会自动改用下一级；SSH 也只对 SSH 远端生效。
+
+非交互保证：`GIT_TERMINAL_PROMPT=0`、`GCM_INTERACTIVE=never`、`GIT_ASKPASS` 指向必然失败的脚本、SSH `BatchMode=yes`——**绝不会弹出凭据选择框**，无可用凭据时立即失败并返回提示，不会挂起等待输入。返回结果含 `credential_source`（`connector-token` / `git-credential` / `null`）与 `auth_mode`，方便确认实际用了哪级凭据。
+
+**API 兜底同步**：`gh_git_push` 因网络失败（连接重置/超时/DNS 失败等）且使用连接器 token 时，自动改走 GitHub Git Data API，把本地已提交改动叠加到远端分支 HEAD 上生成新提交——远端新增提交不会被覆盖；本地与远端改了同一文件、本地无远端跟踪引用等情形会明确报错让你手动处理，绝不强推。兜底会把本地多个提交合并为一个，成功后本地历史与远端分叉，下次请先 `git fetch` 再 reset/rebase 到远端。返回结果的 `api_fallback` 字段会注明是否走了兜底。
+
+### Worker 代理与自部署
+
+免配置登录靠一个 Cloudflare Worker 持有 OAuth App 的 client_secret：
+
+```
+连接器 gh_login_oauth
+  → 打开 GitHub 授权页（redirect_uri = Worker 的 /callback，state 随机生成）
+  → 用户授权，GitHub 回调 Worker /callback?code=...&state=...
+  → Worker 用 client_secret 向 GitHub 换 token
+  → 返回自动提交表单，POST 把 token+state 交回 127.0.0.1:8787/callback
+  → 连接器校验 state 后 AES-256-GCM 加密保存 token
+```
+
+当前维护者部署的地址：`https://oauth.shenliuyu18.ccwu.cc`（回调 `/callback`、续期 `/refresh`，另提供可选的 API/git 中继 `/gh-api/*`、`/gh-uploads/*`、`/gh-git/*`）。旧地址 `oauth.slysly.ccwu.cc` 已于 2026-12-20 解绑停用。
+
+想自己部署一份（用自己的 OAuth App + 自己的 Cloudflare 账号，免费版额度足够）：见 [`worker/README.md`](worker/README.md)（含启用 Token expiration 拿 `refresh_token` 自动续期的步骤，它在 OAuth App 设置页左侧 Optional features 里，不在 General 页）。部署后把连接器指向你的 Worker：设置环境变量 `GITHUB_OAUTH_PROXY_URL=https://<你的 Worker 地址>/callback`，或在 `config.json` 写 `oauth_proxy_url`；同时把你 OAuth App 的 Authorization callback URL 改为该地址。注意 OAuth App 只有一个 callback URL：改成 Worker 地址后，直连流程需另建一个 callback 填 `http://127.0.0.1:8787/callback` 的 OAuth App。
+
 ## 工具一览
 
-共 92 个工具，按工具集（toolset）分类。「类型」为只读 / 写标记：只读模式（`GITHUB_READ_ONLY=1`）下只暴露只读工具。每个工具的完整参数见其 `inputSchema`（客户端 `tools/list` 可见）。
+共 92 个工具（41 只读 / 51 写），按工具集（toolset）分类。只读模式（`GITHUB_READ_ONLY=1`）下只暴露只读工具。每个工具的完整参数见其 `inputSchema`（客户端 `tools/list` 可见）。
+
+| 工具集 | 数量 | 工具集 | 数量 |
+| --- | ---: | --- | ---: |
+| `context` 账户与登录 | 5 | `releases` Release | 6 |
+| `core` 通用透传 | 2 | `tags` Tag | 2 |
+| `search` 搜索 | 1 | `labels` Label | 2 |
+| `repos` 仓库与代码 | 20 | `gists` Gist | 2 |
+| `issues` Issue | 8 | `orgs` 组织 | 2 |
+| `pull_requests` Pull Request | 16 | `users` 用户 | 1 |
+| `actions` Actions / CI | 12 | `notifications` 通知 | 1 |
+| `projects` Projects (v2) | 2 | `discussions` Discussions | 4 |
+| `dependabot` Dependabot | 2 | `code_security` Code Scanning | 1 |
+| `secret_protection` Secret Scanning | 1 | `git` 本地 Git | 2 |
 
 ### 账户与登录（`context`，5 个）
 
 | 工具 | 类型 | 用途 |
 | --- | --- | --- |
 | `gh_login` | 写 | GitHub 设备流登录（只需一次） |
-| `gh_login_oauth` | 写 | GitHub OAuth 授权码登录（Qoder 式体验）：打开浏览器点一下授权即可，免配置——默认走内置 Client ID + OAut… |
-| `gh_login_pat` | 写 | 使用 GitHub Personal Access Token（PAT）直接登录，长期有效，不会像设备流 token 那样每约 8 小时过期… |
-| `gh_status` | 只读 | 检查 GitHub 登录状态：当前账号、登录方式（设备流/PAT）、授权范围、token 是否有效、是否可自动续期，以及是否有进行中的设备流… |
+| `gh_login_oauth` | 写 | GitHub OAuth 授权码登录（Qoder 式体验）：打开浏览器点一下授权即可，免配置——默认走内置 Client ID + OAuth 代理 Worker |
+| `gh_login_pat` | 写 | 使用 GitHub Personal Access Token（PAT）直接登录，长期有效，不会像设备流 token 那样每约 8 小时过期 |
+| `gh_status` | 只读 | 检查 GitHub 登录状态：当前账号、登录方式（设备流/PAT）、授权范围、token 是否有效、是否可自动续期，以及是否有进行中的登录流程 |
 | `gh_logout` | 写 | 退出登录：删除本机保存的 GitHub 凭证 |
 
 ### 通用透传（`core`，2 个）
@@ -347,7 +426,7 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 | `gh_git_status` | 只读 | 查看本地 git 仓库状态：当前分支、远端地址、是否有未提交改动、领先/落后上游的提交数 |
 | `gh_git_push` | 写 | 在本地 git 仓库真正执行 git push |
 
-## 配置参考
+## 配置
 
 ### 数据目录与文件
 
@@ -374,7 +453,7 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 | `host` | 默认 GitHub 主机，默认 `github.com`；Enterprise 填企业域名 |
 | `oauth_proxy_url` | 覆盖免配置代理的回调地址（自建 Worker 时用），默认 `https://oauth.shenliuyu18.ccwu.cc/callback` |
 | `github_proxy` | 本地代理地址（如 FlClash 的 `http://127.0.0.1:7890`），API 请求、下载与 `gh_git_push` 的 git 子进程统一走它；环境变量 `HTTPS_PROXY`/`HTTP_PROXY` 优先于此配置 |
-| `relay_url` | Worker 中继地址（如 `https://oauth.shenliuyu18.ccwu.cc`），设置后 API 改道 `{relay}/gh-api/*`、git 推送改道 `{relay}/gh-git/*` 经 Worker 转发 GitHub；必须 https。环境变量 `GITHUB_RELAY_URL` 优先于此配置 |
+| `relay_url` | Worker 中继地址（如 `https://oauth.shenliuyu18.ccwu.cc`），设置后 API 改道 `{relay}/gh-api/*`、上传改道 `{relay}/gh-uploads/*`、git 推送改道 `{relay}/gh-git/*` 经 Worker 转发 GitHub；必须 https（localhost 除外）。环境变量 `GITHUB_RELAY_URL` 优先于此配置 |
 
 ### 国内网络不稳定：代理 / 中继 / API 兜底
 
@@ -382,7 +461,7 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 
 1. **本地代理**：本机有 FlClash 等代理时，在 `config.json` 写 `"github_proxy": "http://127.0.0.1:7890"`（端口按你的代理软件改），或在 MCP 配置 `env` 里设 `HTTPS_PROXY`。API、下载、git 推送统一生效。
 2. **Worker 中继**：没有本地代理时写 `"relay_url": "https://oauth.shenliuyu18.ccwu.cc"`，流量经 Cloudflare Worker 转发到固定 GitHub 主机（只转发 `api.github.com`/`uploads.github.com`/`github.com` 的 git 端点，不是开放代理；token 只随请求头转交、不记录）。自建 Worker 见 `worker/README.md`，把 `relay_url` 换成你自己的 Worker 地址。
-3. **API 兜底同步**：`gh_git_push` 因网络失败（连接重置/超时/DNS 失败等）且使用连接器 token 时，自动改走 GitHub Git Data API，把本地已提交改动叠加到远端分支 HEAD 上生成新提交——远端新增提交不会被覆盖；本地与远端改了同一文件、本地无远端跟踪引用等情形会明确报错让你手动处理，绝不强推。兜底会把本地多个提交合并为一个，成功后本地历史与远端分叉，下次请先 `git fetch` 再 reset/rebase 到远端。返回结果的 `api_fallback` 字段会注明是否走了兜底。
+3. **API 兜底同步**：`gh_git_push` 网络失败时自动改走 Git Data API 同步，见[本地 Git 推送](#本地-git-推送)。
 
 ### 环境变量
 
@@ -403,7 +482,7 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 
 | 变量 | 说明 | 示例 |
 | --- | --- | --- |
-| `GITHUB_TOOLSETS` | 只启用指定工具集（逗号分隔）；留空 = 全部。可用值见[工具一览](#工具一览)各分类标题 | `repos,issues,pull_requests` |
+| `GITHUB_TOOLSETS` | 只启用指定工具集（逗号分隔）；留空 = 全部。可用值见[工具一览](#工具一览) | `repos,issues,pull_requests` |
 | `GITHUB_EXCLUDE_TOOLS` | 排除指定工具（优先级最高） | `gh_repo_delete,gh_pr_merge` |
 | `GITHUB_READ_ONLY` | `1`/`true`/`yes`/`on` 时只暴露只读工具，写工具直接禁用 | `1` |
 | `GITHUB_LOCKDOWN` | `1` 等真值时开启 Lockdown：公开仓库中，无 push 权限作者的内容文本被占位过滤（best-effort，防提示注入；私有仓库不受影响） | `1` |
@@ -437,6 +516,9 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 
 | 变量 | 说明 | 默认 |
 | --- | --- | --- |
+| `HTTPS_PROXY` / `HTTP_PROXY`（含小写） | 本地代理，优先于 `config.json` 的 `github_proxy`；API、下载、git 子进程统一生效 | — |
+| `NO_PROXY`（含小写） | 不走代理的主机列表，透传给 git 子进程 | — |
+| `GITHUB_RELAY_URL` | Worker 中继地址，优先于 `config.json` 的 `relay_url` | — |
 | `GITHUB_REQUEST_TIMEOUT_MS` | REST 请求超时（毫秒） | `30000` |
 | `GITHUB_DOWNLOAD_MIRROR` | 大文件下载镜像前缀（如 `https://gh-proxy.com/`）；Release 资产优先走镜像 | — |
 | `GITHUB_DOWNLOAD_PROXY` | 下载用 HTTP(S) 代理（如 `http://127.0.0.1:7890`）；不设回退 `HTTPS_PROXY` / `HTTP_PROXY` | — |
@@ -455,20 +537,6 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 | `GITHUB_OAUTH_BASE` | 覆盖 OAuth / 设备流端点基础地址 |
 | `GITHUB_GRAPHQL_URL` | 覆盖 GraphQL 端点 |
 
-## 本地 Git 推送
-
-`gh_git_status` 查看本地仓库状态（分支、远端、未提交改动、领先/落后上游提交数）；`gh_git_push` 在本地仓库真正执行 `git push`（参数：`repo_dir` 必填，`remote` 默认 `origin`，`branch` 默认当前分支，`remote_branch`，`set_upstream`，`force_with_lease`——不提供裸 force，`dry_run`，`timeout_seconds` 默认 120、最大 600）。
-
-凭据按以下优先级静默选用，全程非交互：
-
-1. **连接器登录 token**：远端为 http/https 且 host 与连接器配置的 GitHub 主机一致时，用已登录的 token（免配置 OAuth / PAT / 环境变量 token 均可）经 `http.extraheader` 以环境变量注入认证，不出现在命令行参数里。也就是说登录过连接器，push 不需要本机再存一份 git 凭据。
-2. **本机 git 凭据**：连接器无可用 token 时，用 `git credential fill` 静默读取 credential helper 已保存的凭据。
-3. **SSH agent**：远端为 SSH 地址时走本机 ssh-agent / key。
-
-注意这是**选用顺序**，不是失败重试：选中的凭据若已失效，push 会直接认证失败，不会自动改用下一级；SSH 也只对 SSH 远端生效。
-
-非交互保证：`GIT_TERMINAL_PROMPT=0`、`GCM_INTERACTIVE=never`、`GIT_ASKPASS` 指向必然失败的脚本、SSH `BatchMode=yes`——**绝不会弹出凭据选择框**，无可用凭据时立即失败并返回提示，不会挂起等待输入。返回结果含 `credential_source`（`connector-token` / `git-credential` / `null`）与 `auth_mode`，方便确认实际用了哪级凭据。
-
 ## 安全与隐私
 
 - **凭证只在本机**：token 以 AES-256-GCM 加密保存在数据目录（密钥由机器名 + 用户名 + 本机随机盐经 scrypt 派生），文件权限 `0600`、目录 `0700`；自备 `client_secret` 直连登录后同样加密保存。⚠️ **加密边界**：密钥材料（盐）与密文同在数据目录，加密防的是随手翻看与单文件外泄，**不防数据目录整体被拷走**（拿到目录 + 机器名/用户名即可离线解密）；系统钥匙串集成暂未做，介意者请用环境变量 token 并保护好数据目录权限。
@@ -479,26 +547,9 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 - **最小权限建议**：不放心全量工具时，用 `GITHUB_READ_ONLY=1`、`GITHUB_TOOLSETS`、`GITHUB_EXCLUDE_TOOLS` 收窄暴露面；公开仓库内容场景可开 `GITHUB_LOCKDOWN=1` 降低提示注入风险（best-effort，非权限边界）。
 - **Lockdown 覆盖范围**：REST 仓库内容与搜索结果按作者 push 权限递归过滤（含嵌套评论/审查）；**`gh_graphql` 在 Lockdown 下直接禁用**（响应无法按仓库/作者可靠过滤）；notifications/gists/raw 文件等无法归属仓库的内容不过滤，仍需人工警惕。
 - **只读副作用说明**：标「只读」的工具仍可能有轻微本地副作用——`gh_status` 触发续期时写回加密凭证、`gh_git_status` 在本地执行 git 命令；下载类工具已改标非只读。
-- **token 出境防护**：`gh_api` 完整 URL 仅允许 `api.github.com`/`uploads.github.com`/配置主机同源，工具参数 `host` 不得偏离配置；API 路径参数统一逐段编码防端点穿越。
+- **token 出境防护**：`gh_api` 完整 URL 仅允许 `api.github.com`/`uploads.github.com`/配置主机同源（配置了 `relay_url` 时另允许中继源），工具参数 `host` 不得偏离配置；API 路径参数统一逐段编码防端点穿越。
 - **本地 git 硬化**：git 子进程只透传白名单环境变量（不带 `GITHUB_*` 密钥），并禁用仓库级 fsmonitor/hooks/ext 传输；分支/远端名做 refspec 注入校验，remote 必须存在于 `git remote` 列表。
 - **HTTP 传输**：默认只监听回环地址且强制 token（未配置自动生成并打印 stderr）；回环绑定校验 Host/Origin 白名单、CORS 仅回环来源。对外监听务必固定配置 `GITHUB_MCP_HTTP_TOKEN`。
-
-## Worker 代理说明与自部署
-
-免配置登录靠一个 Cloudflare Worker 持有 OAuth App 的 client_secret：
-
-```
-连接器 gh_login_oauth
-  → 打开 GitHub 授权页（redirect_uri = Worker 的 /callback，state 随机生成）
-  → 用户授权，GitHub 回调 Worker /callback?code=...&state=...
-  → Worker 用 client_secret 向 GitHub 换 token
-  → 返回自动提交表单，POST 把 token+state 交回 127.0.0.1:8787/callback
-  → 连接器校验 state 后 AES-256-GCM 加密保存 token
-```
-
-当前维护者部署的地址：`https://oauth.shenliuyu18.ccwu.cc`（回调路径 `/callback`，续期路径 `/refresh`）。旧地址 `oauth.slysly.ccwu.cc` 已于 2026-12-20 解绑停用，旧版本连接器请更新到新版后重新登录。
-
-想自己部署一份（用自己的 OAuth App + 自己的 Cloudflare 账号，免费版额度足够）：见 [`worker/README.md`](worker/README.md)（含启用 Token expiration 拿 `refresh_token` 自动续期的步骤，它在 OAuth App 设置页左侧 Optional features 里，不在 General 页）。部署后把连接器指向你的 Worker：设置环境变量 `GITHUB_OAUTH_PROXY_URL=https://<你的 Worker 地址>/callback`，或在 `config.json` 写 `oauth_proxy_url`；同时把你 OAuth App 的 Authorization callback URL 改为该地址。注意 OAuth App 只有一个 callback URL：改成 Worker 地址后，直连流程需另建一个 callback 填 `http://127.0.0.1:8787/callback` 的 OAuth App。
 
 ## 开发与测试
 
@@ -508,23 +559,25 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 npm test
 ```
 
-依次运行 `test/` 下九套测试：`e2e.js`（MCP 握手、登录、注解、structuredContent、Resources/Prompts、加密落盘、REST/GraphQL）、`refresh.js`（令牌续期与 PAT 校验）、`lockdown.js`（内容过滤）、`modes.js`（工具集/只读/排除过滤）、`git-push.js`（本地推送与凭据）、`http.js`（HTTP/SSE 传输）、`scenario-dev.js`（开发闭环场景）、`oauth-proxy.js`（免配置代理登录与 Worker 回调）、`security.js`（安全修复回归：HTTP token/Origin、URL 白名单、密钥排除、限流、Lockdown 递归等）。
+依次运行 `test/` 下十套测试：`e2e.js`（MCP 握手、登录、注解、structuredContent、Resources/Prompts、加密落盘、REST/GraphQL）、`refresh.js`（令牌续期与 PAT 校验）、`lockdown.js`（内容过滤）、`modes.js`（工具集/只读/排除过滤）、`git-push.js`（本地推送与凭据）、`http.js`（HTTP/SSE 传输）、`scenario-dev.js`（开发闭环场景）、`oauth-proxy.js`（免配置代理登录与 Worker 回调）、`security.js`（安全修复回归：HTTP token/Origin、URL 白名单、密钥排除、限流、Lockdown 递归等）、`proxy-relay.js`（本地代理、Worker 中继与 API 兜底同步）。CI（GitHub Actions，Node 22）在 push 到 `main` 与 PR 时自动运行同一套测试。
 
-目录结构：
+## 项目结构
 
 ```
 index.js            入口：MCP 协议分发 + stdio / HTTP·SSE 传输
 lib/config.js       数据目录、配置、主机与端点、内置 Client ID 与代理地址
 lib/auth.js         五种登录、凭证加密存取、自动续期
 lib/api.js          GitHub REST / GraphQL 请求
+lib/proxy.js        本地代理、Worker 中继改道与代理 fetch
 lib/tools/          92 个工具定义（按领域分文件）与工具集注册表
 lib/download.js     大文件下载（镜像/代理/分块）
 lib/security.js     共享安全层（路径编码、密钥识别、安全落盘、限长读取）
 lib/lockdown.js     Lockdown 内容过滤
 lib/prompts.js      MCP Prompts 模板
 lib/resolve.js      GITHUB_RESOLVE 的 DNS 覆盖
-worker/             OAuth 代理 Worker（Cloudflare，独立部署）
-test/               测试套件
+lib/util.js         通用工具函数
+worker/             OAuth 代理 Worker（Cloudflare，独立部署，含中继）
+test/               测试套件（十套，本地 mock）
 ```
 
 ## 常见问题
@@ -545,6 +598,6 @@ test/               测试套件
 | 企业版连不上 | 设置 `GITHUB_HOST=<企业域名>`（或 config 的 `host`）；工具参数 `host` 与配置不一致会被拒绝；免配置代理仅适用于 github.com，企业版请用自备直连 / PAT / 设备流 |
 | 客户端报 structuredContent 校验错误 | 设置 `GITHUB_STRUCTURED_CONTENT=0` 退回纯文本结果 |
 
-## License
+## 许可证
 
 MIT，见 [LICENSE](./LICENSE)。
