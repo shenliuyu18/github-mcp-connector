@@ -10,6 +10,7 @@ workers_dev = false
 
 # 自定义域名：workers.dev 在部分地区 DNS 不可达，生产回调走此域名
 routes = [
+  { pattern = "oauth.shenliuyu18.ccwu.cc", custom_domain = true },
   { pattern = "oauth.slysly.ccwu.cc", custom_domain = true },
 ]
 
