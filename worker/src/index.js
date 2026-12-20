@@ -193,6 +193,65 @@ async function handleRefresh(request, env) {
   });
 }
 
+
+/**
+ * GitHub 中继（可选模式，连接器配置 relay_url 后启用）：
+ * 国内直连 GitHub 不稳定时，API 与 git 流量经此 Worker 转发。
+ *
+ * 安全边界（防开放代理）：
+ * - 只转发到固定主机 api.github.com / uploads.github.com / github.com，
+ *   路径由本 Worker 拼接，请求方无法指定任意目标 URL；
+ * - /gh-git/* 只允许 git smart HTTP 的三个端点形态；
+ * - Authorization 头原样转发给 GitHub，不记录、不落盘（observability 已关闭）；
+ * - per-IP 限流。
+ */
+const RELAY_TARGETS = {
+  '/gh-api/': 'https://api.github.com/',
+  '/gh-uploads/': 'https://uploads.github.com/',
+};
+const GIT_RELAY_RE = /^\/gh-git\/[^/]+\/[^/]+(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/;
+
+async function handleRelay(request, url) {
+  let target = null;
+  for (const [prefix, base] of Object.entries(RELAY_TARGETS)) {
+    if (url.pathname.startsWith(prefix)) {
+      const rest = url.pathname.slice(prefix.length);
+      // 拒绝路径穿越与空路径
+      if (!rest || rest.split('/').includes('..')) return errorPage(400);
+      target = base + rest + url.search;
+      break;
+    }
+  }
+  if (!target && GIT_RELAY_RE.test(url.pathname)) {
+    target = 'https://github.com' + url.pathname.slice('/gh-git'.length) + url.search;
+  }
+  if (!target) return errorPage(404);
+  if (await rateLimited(request, 'relay', 600)) return errorPage(429);
+
+  const headers = new Headers();
+  for (const [name, value] of request.headers) {
+    const lower = name.toLowerCase();
+    if (['host', 'cf-connecting-ip', 'cf-ray', 'cf-visitor', 'x-forwarded-for', 'x-forwarded-proto', 'connection', 'content-length'].includes(lower)) {
+      continue;
+    }
+    headers.set(name, value);
+  }
+  const init = { method: request.method, headers, redirect: 'manual' };
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    init.body = request.body;
+    init.duplex = 'half';
+  }
+  let upstream;
+  try {
+    upstream = await fetch(target, init);
+  } catch {
+    return errorPage(502);
+  }
+  const responseHeaders = new Headers(upstream.headers);
+  responseHeaders.set('Cache-Control', 'no-store');
+  return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -201,6 +260,13 @@ export default {
     }
     if (url.pathname === '/refresh' && request.method === 'POST') {
       return handleRefresh(request, env);
+    }
+    if (
+      url.pathname.startsWith('/gh-api/') ||
+      url.pathname.startsWith('/gh-uploads/') ||
+      url.pathname.startsWith('/gh-git/')
+    ) {
+      return handleRelay(request, url);
     }
     if (url.pathname === '/' && request.method === 'GET') {
       return new Response('GitHub OAuth proxy for github-mcp-connector. See worker/README.md in the repository.', {

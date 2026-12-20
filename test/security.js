@@ -154,6 +154,12 @@ async function main() {
   process.env.GITHUB_LOCKDOWN = '1';
   const lockdown = require('../lib/lockdown');
   const realFetch = global.fetch;
+  // 本节 mock global.fetch；清掉环境代理，避免 proxiedFetch 走真实代理绕过 mock
+  const savedProxyEnv = {};
+  for (const k of ['HTTPS_PROXY', 'HTTP_PROXY', 'https_proxy', 'http_proxy', 'GITHUB_DOWNLOAD_PROXY', 'GITHUB_RELAY_URL']) {
+    savedProxyEnv[k] = process.env[k];
+    delete process.env[k];
+  }
   global.fetch = async (url) => {
     const u = String(url);
     const json = u.includes('/collaborators/')
@@ -183,6 +189,9 @@ async function main() {
     assert.ok(search.items[0].title.includes('lockdown'));
   } finally {
     global.fetch = realFetch;
+    for (const [k, v] of Object.entries(savedProxyEnv)) {
+      if (v !== undefined) process.env[k] = v;
+    }
     delete process.env.GITHUB_LOCKDOWN;
     lockdown.clearCache();
   }

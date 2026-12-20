@@ -373,6 +373,16 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 | `scopes` | 上次登录用的授权范围 |
 | `host` | 默认 GitHub 主机，默认 `github.com`；Enterprise 填企业域名 |
 | `oauth_proxy_url` | 覆盖免配置代理的回调地址（自建 Worker 时用），默认 `https://oauth.slysly.ccwu.cc/callback` |
+| `github_proxy` | 本地代理地址（如 FlClash 的 `http://127.0.0.1:7890`），API 请求、下载与 `gh_git_push` 的 git 子进程统一走它；环境变量 `HTTPS_PROXY`/`HTTP_PROXY` 优先于此配置 |
+| `relay_url` | Worker 中继地址（如 `https://oauth.slysly.ccwu.cc`），设置后 API 改道 `{relay}/gh-api/*`、git 推送改道 `{relay}/gh-git/*` 经 Worker 转发 GitHub；必须 https。环境变量 `GITHUB_RELAY_URL` 优先于此配置 |
+
+### 国内网络不稳定：代理 / 中继 / API 兜底
+
+直连 GitHub 经常被重置时，三条通路按需组合（都不设则直连，行为不变）：
+
+1. **本地代理**：本机有 FlClash 等代理时，在 `config.json` 写 `"github_proxy": "http://127.0.0.1:7890"`（端口按你的代理软件改），或在 MCP 配置 `env` 里设 `HTTPS_PROXY`。API、下载、git 推送统一生效。
+2. **Worker 中继**：没有本地代理时写 `"relay_url": "https://oauth.slysly.ccwu.cc"`，流量经 Cloudflare Worker 转发到固定 GitHub 主机（只转发 `api.github.com`/`uploads.github.com`/`github.com` 的 git 端点，不是开放代理；token 只随请求头转交、不记录）。自建 Worker 见 `worker/README.md`，把 `relay_url` 换成你自己的 Worker 地址。
+3. **API 兜底同步**：`gh_git_push` 因网络失败（连接重置/超时/DNS 失败等）且使用连接器 token 时，自动改走 GitHub Git Data API，把本地已提交改动叠加到远端分支 HEAD 上生成新提交——远端新增提交不会被覆盖；本地与远端改了同一文件、本地无远端跟踪引用等情形会明确报错让你手动处理，绝不强推。兜底会把本地多个提交合并为一个，成功后本地历史与远端分叉，下次请先 `git fetch` 再 reset/rebase 到远端。返回结果的 `api_fallback` 字段会注明是否走了兜底。
 
 ### 环境变量
 
