@@ -496,7 +496,7 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
   → 连接器校验 state 后 AES-256-GCM 加密保存 token
 ```
 
-当前维护者部署的地址：`https://oauth.shenliuyu18.ccwu.cc`（回调路径 `/callback`，续期路径 `/refresh`）。旧地址 `oauth.slysly.ccwu.cc` 双绑过渡中：OAuth App 回调已切到新域名，旧版本连接器在更新前重新登录会失败（续期 `/refresh` 不受影响，已登录用户可正常续期），更新到新版即可。
+当前维护者部署的地址：`https://oauth.shenliuyu18.ccwu.cc`（回调路径 `/callback`，续期路径 `/refresh`）。旧地址 `oauth.slysly.ccwu.cc` 已于 2026-12-20 解绑停用，旧版本连接器请更新到新版后重新登录。
 
 想自己部署一份（用自己的 OAuth App + 自己的 Cloudflare 账号，免费版额度足够）：见 [`worker/README.md`](worker/README.md)（含启用 Token expiration 拿 `refresh_token` 自动续期的步骤，它在 OAuth App 设置页左侧 Optional features 里，不在 General 页）。部署后把连接器指向你的 Worker：设置环境变量 `GITHUB_OAUTH_PROXY_URL=https://<你的 Worker 地址>/callback`，或在 `config.json` 写 `oauth_proxy_url`；同时把你 OAuth App 的 Authorization callback URL 改为该地址。注意 OAuth App 只有一个 callback URL：改成 Worker 地址后，直连流程需另建一个 callback 填 `http://127.0.0.1:8787/callback` 的 OAuth App。
 
