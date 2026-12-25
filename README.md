@@ -522,7 +522,10 @@ GITHUB_MCP_HTTP_TOKEN=your-token node index.js
 | `GITHUB_REQUEST_TIMEOUT_MS` | REST 请求超时（毫秒） | `30000` |
 | `GITHUB_DOWNLOAD_MIRROR` | 大文件下载镜像前缀（如 `https://gh-proxy.com/`）；Release 资产优先走镜像 | — |
 | `GITHUB_DOWNLOAD_PROXY` | 下载用 HTTP(S) 代理（如 `http://127.0.0.1:7890`）；不设回退 `HTTPS_PROXY` / `HTTP_PROXY` | — |
-| `GITHUB_DOWNLOAD_CHUNK_BYTES` | 下载分块大小（字节）；遇网关敏感会自动缩小 | `524288`（512 KB） |
+| `GITHUB_DOWNLOAD_CHUNK_BYTES` | 下载分块大小（字节）；整块反复失败会自动拆半 | `1048576`（1 MB） |
+| `GITHUB_DOWNLOAD_CONCURRENCY` | 下载并发连接数（1-16）；单连接被限速时并发叠加吞吐，设 `1` 为串行 | `8` |
+| `GITHUB_DOWNLOAD_VIA_RELAY` | 设 `0` 关闭「配置了 `relay_url` 时 artifact/资产直链经 Worker `/gh-blob/` 转发」（默认开，先探测、不可用自动直连） | 开 |
+| `GITHUB_ARTIFACT_NIGHTLY_FALLBACK` | 设 `0` 关闭 artifact 直连失败时 nightly.link 公开直链兜底（仅公开仓库） | 开 |
 | `GITHUB_DOWNLOAD_IDLE_TIMEOUT_MS` | 下载空闲超时（长时间无数据才中断，非总时长） | `120000` |
 | `GITHUB_DOWNLOAD_MAX_BYTES` | 单次下载总字节上限 | `2147483648`（2 GiB） |
 | `GITHUB_DOWNLOAD_ALLOW_PRIVATE` | `1` 时允许下载指向私网/loopback/http（仅本地调试，生产勿开） | 关闭 |

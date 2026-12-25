@@ -210,6 +210,38 @@ const RELAY_TARGETS = {
   '/gh-uploads/': 'https://uploads.github.com/',
 };
 const GIT_RELAY_RE = /^\/gh-git\/[^/]+\/[^/]+(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/;
+// /gh-blob/<host>/<path>：转发 Actions artifact / Release 资产的预签名直链
+// （Azure Blob SAS、githubusercontent），直连慢时经 Cloudflare 边缘拉取。
+// 安全边界：主机白名单（与连接器 lib/download.js 一致）、仅 GET/HEAD、
+// 不转发 Authorization/Cookie（SAS 已在 URL 上）、per-IP 限流。
+const BLOB_HOST_RE = /(^|\.)blob\.core\.windows\.net$|(^|\.)githubusercontent\.com$/i;
+
+async function handleBlobRelay(request, url) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return errorPage(405);
+  const rest = url.pathname.slice('/gh-blob/'.length);
+  const slash = rest.indexOf('/');
+  if (slash <= 0) return errorPage(400);
+  const host = rest.slice(0, slash).toLowerCase();
+  const path = rest.slice(slash);
+  if (!BLOB_HOST_RE.test(host) || path.split('/').includes('..')) return errorPage(400);
+  if (await rateLimited(request, 'relay', 600)) return errorPage(429);
+  const headers = new Headers();
+  const range = request.headers.get('range');
+  if (range) headers.set('Range', range);
+  let upstream;
+  try {
+    upstream = await fetch(`https://${host}${path}${url.search}`, {
+      method: request.method,
+      headers,
+      redirect: 'manual',
+    });
+  } catch {
+    return errorPage(502);
+  }
+  const responseHeaders = new Headers(upstream.headers);
+  responseHeaders.set('Cache-Control', 'no-store');
+  return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
+}
 
 async function handleRelay(request, url) {
   let target = null;
@@ -260,6 +292,9 @@ export default {
     }
     if (url.pathname === '/refresh' && request.method === 'POST') {
       return handleRefresh(request, env);
+    }
+    if (url.pathname.startsWith('/gh-blob/')) {
+      return handleBlobRelay(request, url);
     }
     if (
       url.pathname.startsWith('/gh-api/') ||
